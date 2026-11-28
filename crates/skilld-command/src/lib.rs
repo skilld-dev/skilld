@@ -81,6 +81,25 @@ fn search_limit(value: &str) -> Result<u8, &'static str> {
     }
 }
 
+/// The deepest `--offset` skilld.dev serves on every paged list.
+const MAX_OFFSET: u32 = 10_000;
+
+/// Refuses a page `--limit` outside 1 to `MAX` before skilld.dev has to.
+fn page_limit<const MAX: u32>(value: &str) -> Result<u32, String> {
+    match value.parse() {
+        Ok(limit) if (1..=MAX).contains(&limit) => Ok(limit),
+        _ => Err(format!("give a number from 1 to {MAX}")),
+    }
+}
+
+/// Refuses an `--offset` past the last page skilld.dev serves.
+fn page_offset(value: &str) -> Result<u32, String> {
+    match value.parse() {
+        Ok(offset) if offset <= MAX_OFFSET => Ok(offset),
+        _ => Err(format!("give a number from 0 to {MAX_OFFSET}")),
+    }
+}
+
 const DIRECT_SOURCE_GUIDANCE: &str = "--direct requires a github:OWNER/REPOSITORY/SKILL_PATH source or a GitHub tree URL. Remove --direct, then run the same command again.";
 
 #[derive(Debug, Parser)]
@@ -333,10 +352,10 @@ enum Command {
         #[arg(long, value_name = "ORDER", value_parser = ["stars", "likes", "updated"])]
         sort: Option<String>,
         /// Skills per page, from 1 to 100. The default is 20.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<100>)]
         limit: Option<u32>,
         /// Skip this many Skills, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// List trending Skills and why each one trends.
@@ -345,7 +364,7 @@ enum Command {
         #[arg(long, value_name = "WINDOW", value_parser = ["week", "month"])]
         window: Option<String>,
         /// Rows to show, from 1 to 30. The default is 30.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<30>)]
         limit: Option<u32>,
     },
     /// List tracks, or the Skills of one track.
@@ -354,10 +373,10 @@ enum Command {
         #[arg(value_name = "SLUG")]
         slug: Option<String>,
         /// Skills per page, from 1 to 100. The default is 20.
-        #[arg(long, value_name = "N", requires = "slug")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<100>, requires = "slug")]
         limit: Option<u32>,
         /// Skip this many Skills, for the next page.
-        #[arg(long, value_name = "N", requires = "slug")]
+        #[arg(long, value_name = "N", value_parser = page_offset, requires = "slug")]
         offset: Option<u32>,
     },
     /// Ask skilld.dev to index a GitHub Repository, then wait for its Skills.
@@ -373,10 +392,10 @@ enum Command {
     /// List the curators who publish collections on skilld.dev.
     Curators {
         /// Curators per page, from 1 to 60. The default is 30.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<60>)]
         limit: Option<u32>,
         /// Skip this many curators, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// Show your skilld.dev account, or change one setting.
@@ -406,11 +425,11 @@ enum Command {
         /// A curator as @LOGIN. Without it, skilld lists your own likes.
         #[arg(value_name = "@LOGIN")]
         login: Option<String>,
-        /// Skills per page. The default is 20 for yours and 50 for a curator's.
+        /// Skills per page: up to 50 of yours, or 100 of a curator's. The default is 20 for yours and 50 for a curator's.
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
         /// Skip this many Skills, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// Watch a Repository or a collection, so your digest reports its changes.
@@ -428,10 +447,10 @@ enum Command {
     /// List the Repositories you watch.
     Watches {
         /// Repositories per page, from 1 to 100. The default is 50.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<100>)]
         limit: Option<u32>,
         /// Skip this many Repositories, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// List what changed in the Repositories you watch: your digest.
@@ -446,10 +465,10 @@ enum Command {
         #[command(subcommand)]
         command: Option<StarsCommand>,
         /// Repositories per page, from 1 to 100. The default is 50.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<100>)]
         limit: Option<u32>,
         /// Skip this many Repositories, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// Create a collection, or add and remove its Skills.
@@ -463,10 +482,10 @@ enum Command {
         #[command(subcommand)]
         command: Option<TokensCommand>,
         /// Tokens per page, from 1 to 100. The default is 50.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_limit::<100>)]
         limit: Option<u32>,
         /// Skip this many tokens, for the next page.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", value_parser = page_offset)]
         offset: Option<u32>,
     },
     /// Log in, check, or log out of your account.
@@ -1911,13 +1930,28 @@ fn dispatch<H: Host>(
             login,
             limit,
             offset,
-        } => account::likes(
-            host.api()?,
-            login.as_deref(),
-            ApiPage { limit, offset },
-            platform,
-        )
-        .map(CommandOutput::Api),
+        } => {
+            // Your own likes stop at 50 a page, a curator's at 100.
+            let maximum = if login.is_some() { 100 } else { 50 };
+            if let Some(limit) = limit.filter(|limit| !(1..=maximum).contains(limit)) {
+                return Err(CommandError {
+                    next_step: Some(
+                        "Fix the arguments, then run the same command again. skilld likes --help lists them.".to_owned(),
+                    ),
+                    ..CommandError::usage(
+                        "INVALID_ARGUMENT",
+                        format!("invalid value '{limit}' for '--limit <N>': give a number from 1 to {maximum}"),
+                    )
+                });
+            }
+            account::likes(
+                host.api()?,
+                login.as_deref(),
+                ApiPage { limit, offset },
+                platform,
+            )
+            .map(CommandOutput::Api)
+        }
         Command::Watch { reference } => {
             account::watch(host.api()?, &reference).map(CommandOutput::Api)
         }
