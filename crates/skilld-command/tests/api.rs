@@ -2040,3 +2040,94 @@ fn a_sign_in_that_cannot_refresh_names_the_login_step_before_any_request() {
     );
     assert!(http.requests().is_empty());
 }
+
+/// The `minimum` and `maximum` the contract gives one query parameter.
+fn query_bounds(id: &str, name: &str) -> (u64, u64) {
+    let spec: Value = serde_json::from_str(SPEC).unwrap();
+    for item in spec["paths"].as_object().unwrap().values() {
+        for operation in item.as_object().unwrap().values() {
+            if operation["operationId"] != id {
+                continue;
+            }
+            let parameter = operation["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| parameter["in"] == "query" && parameter["name"] == name)
+                .unwrap_or_else(|| panic!("{id} has no query parameter {name}"));
+            let schema = &parameter["schema"];
+            return (
+                schema["minimum"].as_u64().unwrap(),
+                schema["maximum"].as_u64().unwrap(),
+            );
+        }
+    }
+    panic!("the contract has no operation {id}")
+}
+
+#[test]
+fn a_page_outside_the_contract_bounds_fails_before_any_request() {
+    let commands: &[(&str, &[&str], &[&str])] = &[
+        ("skills.browse", &["browse"], &["limit", "offset"]),
+        ("trending.list", &["trending"], &["limit"]),
+        ("tracks.get", &["tracks", "design"], &["limit", "offset"]),
+        ("curators.list", &["curators"], &["limit", "offset"]),
+        ("likes.list", &["likes"], &["limit", "offset"]),
+        (
+            "curators.likes",
+            &["likes", "@harlan-zw"],
+            &["limit", "offset"],
+        ),
+        ("watches.list", &["watches"], &["limit", "offset"]),
+        ("stars.list", &["stars"], &["limit", "offset"]),
+        ("tokens.list", &["tokens"], &["limit", "offset"]),
+    ];
+    for (id, command, names) in commands {
+        for name in *names {
+            let (minimum, maximum) = query_bounds(id, name);
+            let mut outside = vec![(maximum + 1).to_string()];
+            if minimum > 0 {
+                outside.push((minimum - 1).to_string());
+            }
+            for value in outside {
+                let http = FakeHttp::with([]);
+                let host = host(http.clone(), Some(TOKEN));
+                let flag = format!("--{name}");
+                let mut args = vec!["skilld"];
+                args.extend_from_slice(command);
+                args.extend_from_slice(&[&flag, &value, "--json"]);
+
+                let (exit, stdout, stderr) = run(&host, &args);
+
+                assert_eq!(exit, 2, "{args:?}: {stderr}");
+                assert!(stdout.is_empty(), "{args:?}");
+                let failure: Value = serde_json::from_str(&stderr).unwrap();
+                assert_eq!(failure["_tag"], "UsageError", "{args:?}");
+                assert_eq!(failure["error"]["code"], "INVALID_ARGUMENT", "{args:?}");
+                let message = failure["error"]["message"].as_str().unwrap();
+                assert!(
+                    message.contains(&format!("from {minimum} to {maximum}")),
+                    "{args:?}: {message}"
+                );
+                assert!(http.requests().is_empty(), "{args:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_on_the_contract_bounds_reaches_skilld_dev() {
+    let http = FakeHttp::with([json_response(200, &example("likes.list"))]);
+    let host = host(http.clone(), Some(TOKEN));
+
+    let (exit, _, stderr) = run(
+        &host,
+        &["skilld", "likes", "--limit", "50", "--offset", "10000"],
+    );
+
+    assert_eq!((exit, stderr.as_str()), (0, ""));
+    assert_eq!(
+        http.only_request().url,
+        "http://127.0.0.1:8787/api/v1/account/likes?limit=50&offset=10000"
+    );
+}
