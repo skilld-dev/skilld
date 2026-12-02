@@ -203,6 +203,8 @@ pub struct InstallRequest {
     pub mode: Option<InstallMode>,
     /// Behavior ids the user approved for this install.
     pub allowed_behaviors: Vec<String>,
+    /// Install one Skill under a new name, recording the upstream name in the lockfile.
+    pub rename: Option<SkillName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

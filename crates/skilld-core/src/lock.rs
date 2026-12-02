@@ -69,6 +69,9 @@ pub struct LockedSkill {
     pub source: LockedSource,
     pub source_status: SourceStatus,
     pub targets: Vec<LockedTarget>,
+    /// Original Skill name in the source when installed with `--rename`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_name: Option<String>,
     /// Absent for `skilld install` and for entries from a CLI that did not record it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_by: Option<InstalledBy>,

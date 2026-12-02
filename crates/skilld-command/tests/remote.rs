@@ -3873,6 +3873,7 @@ fn multi_skill_update_prepares_then_commits_every_artifact() {
             targets: vec![AgentTargetId::Codex],
             mode: Some(InstallMode::Copy),
             allowed_behaviors: Vec::new(),
+                rename: None,
         })
         .unwrap();
     }
@@ -3925,6 +3926,7 @@ fn multi_skill_update_changes_nothing_when_one_artifact_cannot_prepare() {
             targets: vec![AgentTargetId::Codex],
             mode: Some(InstallMode::Copy),
             allowed_behaviors: Vec::new(),
+                rename: None,
         })
         .unwrap();
     }
@@ -3972,6 +3974,7 @@ fn plain_update_rejects_a_source_that_moved_behind() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     provider.prepared_names.lock().unwrap().clear();
@@ -4026,6 +4029,7 @@ fn selected_skill_update_commits_only_the_exact_subset() {
             targets: vec![AgentTargetId::Codex],
             mode: Some(InstallMode::Copy),
             allowed_behaviors: Vec::new(),
+                rename: None,
         })
         .unwrap();
     }
@@ -4106,6 +4110,7 @@ fn selected_skill_update_changes_nothing_when_one_selected_artifact_fails() {
             targets: vec![AgentTargetId::Codex],
             mode: Some(InstallMode::Copy),
             allowed_behaviors: Vec::new(),
+                rename: None,
         })
         .unwrap();
     }
@@ -4149,6 +4154,7 @@ fn selected_skill_update_rejects_a_head_that_changed_after_review() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     provider.prepared_names.lock().unwrap().clear();
@@ -4182,6 +4188,7 @@ fn verify_reports_changed_bytes_and_stale_sources() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     *provider.stale.lock().unwrap() = true;
@@ -4215,6 +4222,7 @@ fn remote_install_verify_and_failed_update_use_the_normal_transaction() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     };
 
     let installed = host.install_request(request).unwrap();
@@ -4261,6 +4269,7 @@ fn update_check_carries_the_exact_comparison_and_commit_history() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     *provider.stale.lock().unwrap() = true;
@@ -5256,6 +5265,7 @@ fn installed_alpha(
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: allowed.iter().map(|id| (*id).to_owned()).collect(),
+                rename: None,
     })
     .unwrap();
     *provider.version.lock().unwrap() = "second";

@@ -253,6 +253,7 @@ fn install_project(host: &LocalHost, selector: &str) {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
 }
@@ -264,6 +265,7 @@ fn install_global(host: &LocalHost, selector: &str) {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
 }
@@ -275,6 +277,7 @@ fn install_direct_project(host: &LocalHost, selector: &str) {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
 }
@@ -936,6 +939,7 @@ fn outdated_gives_the_direct_recovery_for_unverified_skills() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     let mut stdout = Vec::new();
@@ -972,6 +976,7 @@ fn outdated_reports_the_bundled_skill_by_its_source() {
         targets: vec![AgentTargetId::Codex],
         mode: Some(InstallMode::Copy),
         allowed_behaviors: Vec::new(),
+                rename: None,
     })
     .unwrap();
     let mut stdout = Vec::new();

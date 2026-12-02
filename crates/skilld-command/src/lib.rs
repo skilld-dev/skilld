@@ -192,6 +192,12 @@ enum Command {
             long_help = "Approve Skill behaviors that need the user's approval. Separate ids with commas.\nA remote install stops before it writes a Skill with an unapproved behavior.\nOnly give this flag after the user approves those behaviors."
         )]
         allow: Vec<String>,
+        #[arg(
+            long,
+            value_name = "NAME",
+            long_help = "Install the Skill under a new name. Updates the folder, lockfile key, and SKILL.md name."
+        )]
+        rename: Option<String>,
     },
     /// Install Skills from a Repository, curator, or collection.
     #[command(
@@ -236,6 +242,12 @@ enum Command {
             long_help = "Approve Skill behaviors that need the user's approval. Separate ids with commas.\nEach Skill with an unapproved behavior stays uninstalled. The rest install.\nOnly give this flag after the user approves those behaviors."
         )]
         allow: Vec<String>,
+        #[arg(
+            long,
+            value_name = "NAME",
+            long_help = "Install the single selected Skill under a new name. Updates the folder, lockfile key, and SKILL.md name."
+        )]
+        rename: Option<String>,
     },
     /// Load a Skill for this session without installing it.
     #[command(
@@ -633,6 +645,8 @@ pub struct InstalledSkill {
     pub external_references: Vec<ExternalReference>,
     /// Set when SKILL.md declares another name than the installed folder.
     pub name_warning: Option<String>,
+    /// Original upstream Skill name when installed with `--rename`.
+    pub renamed_from: Option<String>,
 }
 
 pub trait Host {
@@ -1671,10 +1685,16 @@ fn dispatch<H: Host>(
             direct,
             all,
             allow,
+            rename,
         } => {
             let reference = SkillRef::parse(&reference).map_err(CommandError::remote)?;
+            let rename = rename
+                .map(skilld_core::SkillName::parse)
+                .transpose()
+                .map_err(CommandError::domain)?;
             let options = InstallOptions::parse(global, &agents, mode.as_deref())?
-                .with_allowed_behaviors(approved_behaviors(allow)?);
+                .with_allowed_behaviors(approved_behaviors(allow)?)
+                .with_rename(rename);
             match reference {
                 SkillRef::Skill(source) => install(host, Some(source), options, direct),
                 SkillRef::Many(reference)
@@ -1707,6 +1727,12 @@ fn dispatch<H: Host>(
                                 "You chose no Skills of the {total} {reference} names. skilld installed none."
                             ),
                         )])));
+                    }
+                    if options.rename.is_some() && listing.items.len() != 1 {
+                        return Err(CommandError::usage(
+                            "INVALID_ARGUMENT",
+                            "--rename requires selecting exactly one Skill.",
+                        ));
                     }
                     let mut lines = Vec::with_capacity(listing.items.len());
                     // One Skill a ref names can fail on its own, such as a
@@ -1769,9 +1795,15 @@ fn dispatch<H: Host>(
             mode,
             direct,
             allow,
+            rename,
         } => {
+            let rename = rename
+                .map(skilld_core::SkillName::parse)
+                .transpose()
+                .map_err(CommandError::domain)?;
             let options = InstallOptions::parse(global, &agents, mode.as_deref())?
-                .with_allowed_behaviors(approved_behaviors(allow)?);
+                .with_allowed_behaviors(approved_behaviors(allow)?)
+                .with_rename(rename);
             install(host, source, options, direct)
         }
         Command::Run {
@@ -2166,6 +2198,7 @@ struct InstallOptions {
     targets: Vec<AgentTargetId>,
     mode: Option<InstallMode>,
     allowed_behaviors: Vec<String>,
+    rename: Option<skilld_core::SkillName>,
 }
 
 impl InstallOptions {
@@ -2180,11 +2213,17 @@ impl InstallOptions {
             targets,
             mode,
             allowed_behaviors: Vec::new(),
+            rename: None,
         })
     }
 
     fn with_allowed_behaviors(mut self, allowed_behaviors: Vec<String>) -> Self {
         self.allowed_behaviors = allowed_behaviors;
+        self
+    }
+
+    fn with_rename(mut self, rename: Option<skilld_core::SkillName>) -> Self {
+        self.rename = rename;
         self
     }
 }
@@ -2213,6 +2252,11 @@ fn install<H: Host>(
             }
             (false, source) => InstallOperation::Install(source),
         },
+        None if options.rename.is_some() => {
+            return Err(CommandError::input(
+                "--rename needs a Skill source. A restore keeps the names the lockfile records.",
+            ));
+        }
         None if !options.allowed_behaviors.is_empty() => {
             return Err(CommandError::input(
                 "--allow needs a Skill source. A restore installs the commits the lockfile names.",
@@ -2234,6 +2278,7 @@ fn install<H: Host>(
         targets: options.targets,
         mode: options.mode,
         allowed_behaviors: options.allowed_behaviors,
+        rename: options.rename,
     })?;
     let mut lines = Vec::new();
     for skill in &installed {
@@ -2257,6 +2302,7 @@ fn install_listed<H: Host>(
         targets: options.targets.clone(),
         mode: options.mode,
         allowed_behaviors: options.allowed_behaviors.clone(),
+        rename: options.rename.clone(),
     };
     if direct {
         let source = item.direct_selector().ok_or_else(|| {
@@ -2494,6 +2540,9 @@ fn require_listed_skills(listing: SkillListing) -> Result<SkillListing, CommandE
 fn render_installed(skill: &InstalledSkill) -> Result<Vec<Line>, CommandError> {
     let provenance = RemoteProvenance::from_locked(&skill.source)?;
     let mut lines = vec![Line::success(format!("Installed Skill {}.", skill.name))];
+    if let Some(original) = &skill.renamed_from {
+        lines.push(Line::field("Renamed from", original.clone()));
+    }
     for path in &skill.target_paths {
         lines.push(Line::field("Files", path.display().to_string()));
     }
@@ -2603,13 +2652,19 @@ fn render_view(view: SkillView) -> Result<Vec<Line>, CommandError> {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    Ok(vec![
+    let mut lines = vec![
         Line::field("Name", view.name),
         Line::field("Path", view.canonical_path.display().to_string()),
+    ];
+    if let Some(original) = view.skill.source_name {
+        lines.push(Line::field("Renamed from", original));
+    }
+    lines.extend([
         source,
         Line::field("Source status", view.skill.source_status.as_str()),
         Line::field("Agent targets", targets),
-    ])
+    ]);
+    Ok(lines)
 }
 
 fn scope(global: bool) -> InstallScope {
@@ -2978,6 +3033,7 @@ impl LocalHost {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn install_remote(
         &self,
         source: &str,
@@ -2986,6 +3042,7 @@ impl LocalHost {
         targets: &[TargetInstall],
         known: &[ResolvedTarget],
         allowed: &[String],
+        rename: Option<&skilld_core::SkillName>,
     ) -> Result<InstalledSkill, CommandError> {
         let selector = skilld_core::RemoteSelector::parse(source).map_err(CommandError::remote)?;
         let prepared = self
@@ -2996,7 +3053,7 @@ impl LocalHost {
             &run::read_instructions(&prepared.files)?,
             &prepared.locked_source,
         )?;
-        let staged = materialize_remote(&prepared)?;
+        let (staged, source_name) = materialize_remote_as(&prepared, rename)?;
         let staged_name =
             skilld_core::SkillName::from_source(staged.path()).map_err(CommandError::domain)?;
         gate_new_behaviors(
@@ -3008,12 +3065,18 @@ impl LocalHost {
             allowed,
             &prepared.behavior_readings,
         )?;
-        let name = self
-            .store(scope)
-            .install_from_with_status(
+        let store = self.store(scope);
+        let source_status = if source_name.is_some() {
+            rehash_source_status(prepared.source_status, &store, staged.path())?
+        } else {
+            prepared.source_status
+        };
+        let name = store
+            .install_from_with_status_renamed(
                 staged.path(),
                 prepared.locked_source,
-                prepared.source_status,
+                source_status,
+                source_name,
                 targets,
                 known,
             )
@@ -3051,6 +3114,7 @@ impl LocalHost {
                 })
                 .collect::<Result<Vec<_>, _>>()?,
             name_warning: run::declared_name_warning(&view.name, &instructions),
+            renamed_from: view.skill.source_name,
             name: view.name,
             source: view.skill.source,
             source_status: view.skill.source_status.as_str(),
@@ -3306,6 +3370,7 @@ impl LocalHost {
                     })
                     .collect::<Result<Vec<_>, _>>()?
             };
+            let locked_source_name = view.skill.source_name.clone();
             let (page_url, external_references) = match view.skill.source {
                 LockedSource::Local { path } => {
                     let (source, locked_source) =
@@ -3314,9 +3379,22 @@ impl LocalHost {
                         &run::read_local_instructions(&source)?,
                         &locked_source,
                     )?;
-                    store
-                        .install_from(&source, locked_source, &restored_targets, &known)
-                        .map_err(CommandError::store)?;
+                    if let Some(original_name) = locked_source_name {
+                        let staged = stage_local_renamed(&source, &skill_name)?;
+                        store
+                            .install_from_renamed(
+                                staged.path(),
+                                locked_source,
+                                Some(original_name),
+                                &restored_targets,
+                                &known,
+                            )
+                            .map_err(CommandError::store)?;
+                    } else {
+                        store
+                            .install_from(&source, locked_source, &restored_targets, &known)
+                            .map_err(CommandError::store)?;
+                    }
                     (None, references)
                 }
                 LockedSource::BundledSkilld => {
@@ -3326,9 +3404,22 @@ impl LocalHost {
                         &run::read_local_instructions(&source)?,
                         &locked_source,
                     )?;
-                    store
-                        .install_from(&source, locked_source, &restored_targets, &known)
-                        .map_err(CommandError::store)?;
+                    if let Some(original_name) = locked_source_name {
+                        let staged = stage_local_renamed(&source, &skill_name)?;
+                        store
+                            .install_from_renamed(
+                                staged.path(),
+                                locked_source,
+                                Some(original_name),
+                                &restored_targets,
+                                &known,
+                            )
+                            .map_err(CommandError::store)?;
+                    } else {
+                        store
+                            .install_from(&source, locked_source, &restored_targets, &known)
+                            .map_err(CommandError::store)?;
+                    }
                     (None, references)
                 }
                 LockedSource::Remote {
@@ -3365,12 +3456,19 @@ impl LocalHost {
                         &run::read_instructions(&prepared.files)?,
                         &prepared.locked_source,
                     )?;
-                    let staged = materialize_remote(&prepared)?;
+                    let rename_target = locked_source_name.as_ref().map(|_| &skill_name);
+                    let (staged, source_name) = materialize_remote_as(&prepared, rename_target)?;
+                    let source_status = if source_name.is_some() {
+                        rehash_source_status(prepared.source_status, &store, staged.path())?
+                    } else {
+                        prepared.source_status
+                    };
                     store
-                        .install_from_with_status(
+                        .install_from_with_status_renamed(
                             staged.path(),
                             prepared.locked_source,
-                            prepared.source_status,
+                            source_status,
+                            source_name,
                             &restored_targets,
                             &known,
                         )
@@ -3416,6 +3514,7 @@ impl Host for LocalHost {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
+            rename: None,
         })?
         .into_iter()
         .next()
@@ -3441,6 +3540,7 @@ impl Host for LocalHost {
                     &targets,
                     &known,
                     &request.allowed_behaviors,
+                    request.rename.as_ref(),
                 )
                 .map(|skill| vec![skill]),
             InstallSource::DirectRemote(source) => self
@@ -3451,6 +3551,7 @@ impl Host for LocalHost {
                     &targets,
                     &known,
                     &request.allowed_behaviors,
+                    request.rename.as_ref(),
                 )
                 .map(|skill| vec![skill]),
             source => {
@@ -3459,10 +3560,24 @@ impl Host for LocalHost {
                     &run::read_local_instructions(&source)?,
                     &locked_source,
                 )?;
-                let name = self
-                    .store(request.scope)
-                    .install_from(&source, locked_source, &targets, &known)
-                    .map_err(CommandError::store)?;
+                let original_name =
+                    skilld_core::SkillName::from_source(&source).map_err(CommandError::domain)?;
+                let name = if let Some(rename) = request.rename.as_ref().filter(|r| *r != &original_name) {
+                    let staged = stage_local_renamed(&source, rename)?;
+                    self.store(request.scope)
+                        .install_from_renamed(
+                            staged.path(),
+                            locked_source,
+                            Some(original_name.as_str().to_owned()),
+                            &targets,
+                            &known,
+                        )
+                        .map_err(CommandError::store)?
+                } else {
+                    self.store(request.scope)
+                        .install_from(&source, locked_source, &targets, &known)
+                        .map_err(CommandError::store)?
+                };
                 Ok(vec![self.installed(
                     request.scope,
                     &name,
@@ -3782,17 +3897,32 @@ impl Host for LocalHost {
                 }
                 outcome => return Err(update_apply_failure(&pending.name, outcome)),
             }
-            let prepared = provider
+            let mut prepared = provider
                 .prepare_exact(&pending.selector, &pending.expected_commit, false)
                 .map_err(CommandError::remote)?;
-            let staged = materialize_remote(&prepared)?;
-            let staged_name =
-                skilld_core::SkillName::from_source(staged.path()).map_err(CommandError::domain)?;
-            if staged_name != pending.skill_name {
+            let upstream_name = prepared.skill_name().map_err(CommandError::remote)?;
+            let expected_upstream = pending
+                .view
+                .skill
+                .source_name
+                .as_deref()
+                .unwrap_or(pending.skill_name.as_str());
+            if upstream_name.as_str() != expected_upstream {
                 return Err(CommandError::operation(
                     "SOURCE_MISMATCH",
                     format!("the updated Skill name changed from {}", pending.name),
                 ));
+            }
+            let rename_target = pending
+                .view
+                .skill
+                .source_name
+                .as_ref()
+                .map(|_| &pending.skill_name);
+            let (staged, source_name) = materialize_remote_as(&prepared, rename_target)?;
+            if source_name.is_some() {
+                prepared.source_status =
+                    rehash_source_status(prepared.source_status, &store, staged.path())?;
             }
             gate_update_behaviors(
                 self,
@@ -4349,17 +4479,32 @@ fn apply_update_selection(
             }
             outcome => return Err(update_apply_failure(&pending.name, outcome)),
         }
-        let prepared = provider
+        let mut prepared = provider
             .prepare_exact(&pending.selector, &pending.expected_commit, false)
             .map_err(CommandError::remote)?;
-        let staged = materialize_remote(&prepared)?;
-        let staged_name =
-            skilld_core::SkillName::from_source(staged.path()).map_err(CommandError::domain)?;
-        if staged_name != pending.skill_name {
+        let upstream_name = prepared.skill_name().map_err(CommandError::remote)?;
+        let expected_upstream = pending
+            .view
+            .skill
+            .source_name
+            .as_deref()
+            .unwrap_or(pending.skill_name.as_str());
+        if upstream_name.as_str() != expected_upstream {
             return Err(CommandError::operation(
                 "SOURCE_MISMATCH",
                 format!("the updated Skill name changed from {}", pending.name),
             ));
+        }
+        let rename_target = pending
+            .view
+            .skill
+            .source_name
+            .as_ref()
+            .map(|_| &pending.skill_name);
+        let (staged, source_name) = materialize_remote_as(&prepared, rename_target)?;
+        if source_name.is_some() {
+            prepared.source_status =
+                rehash_source_status(prepared.source_status, &store, staged.path())?;
         }
         gate_update_behaviors(
             host,
@@ -4697,7 +4842,20 @@ impl StagedRemote {
 /// The folder name is the name the store installs. It comes from the
 /// attested source, never from the SKILL.md frontmatter.
 fn materialize_remote(prepared: &PreparedRemoteSkill) -> Result<StagedRemote, CommandError> {
-    let name = prepared.skill_name().map_err(CommandError::remote)?;
+    materialize_remote_as(prepared, None).map(|(staged, _)| staged)
+}
+
+fn materialize_remote_as(
+    prepared: &PreparedRemoteSkill,
+    rename: Option<&skilld_core::SkillName>,
+) -> Result<(StagedRemote, Option<String>), CommandError> {
+    let original = prepared.skill_name().map_err(CommandError::remote)?;
+    let (name, source_name) = match rename {
+        Some(target) if target != &original => {
+            (target.clone(), Some(original.as_str().to_owned()))
+        }
+        _ => (original, None),
+    };
     let (_, files) = skilld_core::prepare_unverified_files(prepared.files.clone())
         .map_err(CommandError::remote)?;
     let directory = tempfile::Builder::new()
@@ -4715,6 +4873,14 @@ fn materialize_remote(prepared: &PreparedRemoteSkill) -> Result<StagedRemote, Co
         fs::create_dir_all(parent).map_err(|error| {
             CommandError::filesystem(format!("cannot stage a Skill directory: {error}"))
         })?;
+        let bytes = if source_name.is_some() && file.path == "SKILL.md" {
+            let text = String::from_utf8(file.bytes).map_err(|_| {
+                CommandError::input("SKILL.md must be valid UTF-8 to rename")
+            })?;
+            rewrite_skill_frontmatter_name(&text, name.as_str()).into_bytes()
+        } else {
+            file.bytes
+        };
         let mut destination = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -4722,7 +4888,7 @@ fn materialize_remote(prepared: &PreparedRemoteSkill) -> Result<StagedRemote, Co
             .map_err(|error| {
                 CommandError::filesystem(format!("cannot stage a Skill file: {error}"))
             })?;
-        destination.write_all(&file.bytes).map_err(|error| {
+        destination.write_all(&bytes).map_err(|error| {
             CommandError::filesystem(format!("cannot write a staged Skill file: {error}"))
         })?;
         #[cfg(unix)]
@@ -4733,10 +4899,167 @@ fn materialize_remote(prepared: &PreparedRemoteSkill) -> Result<StagedRemote, Co
             })?;
         }
     }
+    Ok((
+        StagedRemote {
+            _directory: directory,
+            skill,
+        },
+        source_name,
+    ))
+}
+
+fn stage_local_renamed(
+    source: &Path,
+    rename: &skilld_core::SkillName,
+) -> Result<StagedRemote, CommandError> {
+    let directory = tempfile::Builder::new()
+        .prefix("skilld-rename-")
+        .tempdir()
+        .map_err(|error| CommandError::filesystem(format!("cannot stage the Skill: {error}")))?;
+    let skill = directory.path().join(rename.as_str());
+    copy_dir_for_rename(source, &skill, true, rename.as_str())?;
     Ok(StagedRemote {
         _directory: directory,
         skill,
     })
+}
+
+fn copy_dir_for_rename(
+    source: &Path,
+    destination: &Path,
+    is_root: bool,
+    new_name: &str,
+) -> Result<(), CommandError> {
+    fs::create_dir_all(destination)
+        .map_err(|error| CommandError::filesystem(format!("cannot stage the Skill: {error}")))?;
+    for entry in fs::read_dir(source)
+        .map_err(|error| CommandError::filesystem(format!("cannot read the Skill: {error}")))?
+    {
+        let entry = entry
+            .map_err(|error| CommandError::filesystem(format!("cannot read the Skill: {error}")))?;
+        let file_name = entry.file_name();
+        if file_name == ".git" {
+            continue;
+        }
+        let from = entry.path();
+        let to = destination.join(&file_name);
+        let meta = fs::symlink_metadata(&from).map_err(|error| {
+            CommandError::filesystem(format!("cannot inspect a Skill entry: {error}"))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(CommandError::input(
+                "local Skills with symlinks cannot be renamed",
+            ));
+        }
+        if meta.is_dir() {
+            copy_dir_for_rename(&from, &to, false, new_name)?;
+        } else if meta.is_file() {
+            let bytes = fs::read(&from).map_err(|error| {
+                CommandError::filesystem(format!("cannot read a Skill file: {error}"))
+            })?;
+            let bytes = if is_root && file_name == "SKILL.md" {
+                let text = String::from_utf8(bytes).map_err(|_| {
+                    CommandError::input("SKILL.md must be valid UTF-8 to rename")
+                })?;
+                rewrite_skill_frontmatter_name(&text, new_name).into_bytes()
+            } else {
+                bytes
+            };
+            fs::write(&to, bytes).map_err(|error| {
+                CommandError::filesystem(format!("cannot write a staged Skill file: {error}"))
+            })?;
+            #[cfg(unix)]
+            {
+                fs::set_permissions(&to, meta.permissions()).map_err(|error| {
+                    CommandError::filesystem(format!("cannot set staged permissions: {error}"))
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rehash_source_status(
+    status: skilld_core::SourceStatus,
+    store: &LocalStore,
+    staged_dir: &Path,
+) -> Result<skilld_core::SourceStatus, CommandError> {
+    let installed_sha256 = store.source_digest(staged_dir).map_err(CommandError::store)?;
+    Ok(match status {
+        skilld_core::SourceStatus::Verified {
+            artifact_id,
+            content_sha256,
+            attestation_key_id,
+            ..
+        } => skilld_core::SourceStatus::Verified {
+            artifact_id,
+            content_sha256,
+            installed_sha256,
+            attestation_key_id,
+        },
+        skilld_core::SourceStatus::Unverified { content_sha256, .. } => {
+            skilld_core::SourceStatus::Unverified {
+                content_sha256,
+                installed_sha256,
+            }
+        }
+        skilld_core::SourceStatus::Local { .. } => skilld_core::SourceStatus::Local {
+            content_sha256: installed_sha256,
+        },
+    })
+}
+
+/// Rewrite the YAML frontmatter `name` field of a SKILL.md document.
+pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
+    let (bom, rest) = match content.strip_prefix('\u{feff}') {
+        Some(stripped) => ("\u{feff}", stripped),
+        None => ("", content),
+    };
+    let eol = if rest.contains("\r\n") { "\r\n" } else { "\n" };
+    let Some(after_open) = rest
+        .strip_prefix("---\r\n")
+        .or_else(|| rest.strip_prefix("---\n"))
+    else {
+        return content.to_owned();
+    };
+    let mut offset = 0;
+    let mut closing = None;
+    for segment in after_open.split_inclusive('\n') {
+        let trimmed = segment.trim_end_matches(['\r', '\n']);
+        if trimmed == "---" || trimmed == "..." {
+            closing = Some((offset, offset + segment.len()));
+            break;
+        }
+        offset += segment.len();
+    }
+    let Some((close_start, _)) = closing else {
+        return content.to_owned();
+    };
+    let frontmatter = &after_open[..close_start];
+    let tail = &after_open[close_start..];
+    let mut out = String::with_capacity(content.len() + new_name.len() + 8);
+    out.push_str(bom);
+    out.push_str("---");
+    out.push_str(eol);
+    let mut replaced = false;
+    for line in frontmatter.split_inclusive('\n') {
+        let stripped = line.trim_end_matches(['\r', '\n']);
+        if !replaced && stripped.starts_with("name:") {
+            out.push_str("name: ");
+            out.push_str(new_name);
+            out.push_str(if line.ends_with("\r\n") { "\r\n" } else { "\n" });
+            replaced = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if !replaced {
+        out.push_str("name: ");
+        out.push_str(new_name);
+        out.push_str(eol);
+    }
+    out.push_str(tail);
+    out
 }
 
 fn selected_names(
@@ -5301,6 +5624,7 @@ mod tests {
             page_url: None,
             external_references: vec![],
             name_warning: None,
+            renamed_from: None,
         }
     }
 
@@ -5359,6 +5683,7 @@ mod tests {
                     .then(|| "https://skilld.dev/gh/skilld-dev/skills/vue".to_owned()),
                 external_references: vec![],
                 name_warning: None,
+            renamed_from: None,
             };
             self.installs.lock().unwrap().push(request);
             Ok(vec![installed])
@@ -5633,6 +5958,7 @@ mod tests {
                     page_url: None,
                     external_references: vec![],
                     name_warning: None,
+            renamed_from: None,
                 }]),
                 other => panic!("unexpected source: {other:?}"),
             }
@@ -5709,6 +6035,7 @@ mod tests {
                 page_url: None,
                 external_references: vec![],
                 name_warning: None,
+            renamed_from: None,
             }])
         }
 
@@ -5776,6 +6103,7 @@ mod tests {
                 page_url: None,
                 external_references: vec![],
                 name_warning: None,
+            renamed_from: None,
             }])
         }
 
@@ -5981,6 +6309,7 @@ mod tests {
                         page_url: None,
                         external_references: vec![],
                         name_warning: None,
+            renamed_from: None,
                     }])
                 }
                 InstallSource::DirectRemote(_) => Err(CommandError::operation(
@@ -6108,6 +6437,7 @@ mod tests {
                         page_url: None,
                         external_references: vec![],
                         name_warning: None,
+            renamed_from: None,
                     }])
                 }
                 other => panic!("unexpected source: {other:?}"),

@@ -386,6 +386,26 @@ impl LocalStore {
             known_targets,
             &AllowTransaction,
             None,
+            None,
+        )
+    }
+
+    pub fn install_from_renamed(
+        &self,
+        source: &Path,
+        locked_source: LockedSource,
+        source_name: Option<String>,
+        targets: &[TargetInstall],
+        known_targets: &[ResolvedTarget],
+    ) -> Result<SkillName, StoreError> {
+        self.install_from_with_gate_and_status(
+            source,
+            locked_source,
+            targets,
+            known_targets,
+            &AllowTransaction,
+            None,
+            source_name,
         )
     }
 
@@ -404,6 +424,27 @@ impl LocalStore {
             known_targets,
             &AllowTransaction,
             Some(source_status),
+            None,
+        )
+    }
+
+    pub fn install_from_with_status_renamed(
+        &self,
+        source: &Path,
+        locked_source: LockedSource,
+        source_status: SourceStatus,
+        source_name: Option<String>,
+        targets: &[TargetInstall],
+        known_targets: &[ResolvedTarget],
+    ) -> Result<SkillName, StoreError> {
+        self.install_from_with_gate_and_status(
+            source,
+            locked_source,
+            targets,
+            known_targets,
+            &AllowTransaction,
+            Some(source_status),
+            source_name,
         )
     }
 
@@ -422,9 +463,11 @@ impl LocalStore {
             known_targets,
             gate,
             None,
+            None,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn install_from_with_gate_and_status<G: TransactionGate>(
         &self,
         source: &Path,
@@ -433,6 +476,7 @@ impl LocalStore {
         known_targets: &[ResolvedTarget],
         gate: &G,
         source_status: Option<SourceStatus>,
+        source_name: Option<String>,
     ) -> Result<SkillName, StoreError> {
         ensure_write_capability()?;
         let source = absolute_normalized(source).map_err(fs_error)?;
@@ -545,6 +589,7 @@ impl LocalStore {
                         mode: target.mode,
                     })
                     .collect(),
+                source_name,
                 // `skilld install` owns this Skill, so sync never removes it.
                 installed_by: None,
             },
@@ -818,6 +863,15 @@ impl LocalStore {
                                 mode: target.mode,
                             })
                             .collect(),
+                        source_name: if sync {
+                            None
+                        } else {
+                            prepared
+                                .update
+                                .expected_skill
+                                .as_ref()
+                                .and_then(|skill| skill.source_name.clone())
+                        },
                         installed_by: if sync {
                             Some(InstalledBy::Sync)
                         } else {
