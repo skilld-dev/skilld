@@ -130,23 +130,25 @@ function parseEnvelope<T>(
   command: string,
   output: CliProcessOutput,
   schema: z.ZodType<T>,
-  allowNonZeroSuccess = false,
+  acceptNonZero?: (data: T) => boolean,
 ): CliResult<T> {
   const stdoutJson = safeJsonParse(output.stdout)
   if (stdoutJson._tag === 'Ok') {
     const parsedSuccess = successEnvelopeSchema.safeParse(stdoutJson.value)
-    if (parsedSuccess.success && (output.exitCode === 0 || allowNonZeroSuccess)) {
+    if (parsedSuccess.success && (output.exitCode === 0 || acceptNonZero)) {
       const data = schema.safeParse(parsedSuccess.data.data)
-      if (data.success)
+      if (!data.success) {
+        return err({
+          _tag: 'ProcessFailure',
+          command,
+          reason: 'invalid-output',
+          message: `skilld ${command} returned data that did not match the expected schema`,
+          exitCode: output.exitCode,
+          cause: data.error.issues,
+        })
+      }
+      if (output.exitCode === 0 || acceptNonZero?.(data.data))
         return ok(data.data)
-      return err({
-        _tag: 'ProcessFailure',
-        command,
-        reason: 'invalid-output',
-        message: `skilld ${command} returned data that did not match the expected schema`,
-        exitCode: output.exitCode,
-        cause: data.error.issues,
-      })
     }
   }
 
@@ -176,14 +178,18 @@ function parseEnvelope<T>(
   })
 }
 
-async function execJson<T>(
-  command: string,
-  args: readonly string[],
-  schema: z.ZodType<T>,
-  base: SkilldCliOptions,
-  call: CliCallOptions | undefined,
-  allowNonZeroSuccess = false,
-): Promise<CliResult<T>> {
+interface ExecJsonRequest<T> {
+  readonly command: string
+  readonly args: readonly string[]
+  readonly positionals?: readonly string[]
+  readonly schema: z.ZodType<T>
+  readonly base: SkilldCliOptions
+  readonly call: CliCallOptions | undefined
+  readonly acceptNonZero?: (data: T) => boolean
+}
+
+async function execJson<T>(request: ExecJsonRequest<T>): Promise<CliResult<T>> {
+  const { command, args, positionals, schema, base, call, acceptNonZero } = request
   const executable = resolveSkilldExecutable(call?.executable ?? base.executable)
   const runner = call?.runner ?? base.runner ?? defaultCliRunner
   const mergedEnv = base.env || call?.env ? { ...base.env, ...call?.env } : undefined
@@ -192,8 +198,11 @@ async function execJson<T>(
     env: mergedEnv,
     signal: call?.signal,
   }
+  const cliArgs = positionals && positionals.length > 0
+    ? [...args, '--json', '--', ...positionals]
+    : [...args, '--json']
 
-  const outcome = await runner(executable, [...args, '--json'], runOptions).then(
+  const outcome = await runner(executable, cliArgs, runOptions).then(
     output => ({ _tag: 'Ok' as const, output }),
     (cause: unknown) => ({ _tag: 'Err' as const, cause }),
   )
@@ -213,7 +222,7 @@ async function execJson<T>(
       cause: outcome.cause,
     })
   }
-  return parseEnvelope(command, outcome.output, schema, allowNonZeroSuccess)
+  return parseEnvelope(command, outcome.output, schema, acceptNonZero)
 }
 
 function isMultiSkillRef(source: string): boolean {
@@ -248,20 +257,20 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
       const args = ['agents']
       if (options?.scope === 'global')
         args.push('--global')
-      return execJson('agents', args, agentsDataSchema, base, options)
+      return execJson({ command: 'agents', args, schema: agentsDataSchema, base, call: options })
     },
 
     detectAgents(options?: DetectAgentsOptions) {
       const args = ['agents', '--detected']
       if (options?.scope === 'global')
         args.push('--global')
-      return execJson('agents', args, agentsDataSchema, base, options)
+      return execJson({ command: 'agents', args, schema: agentsDataSchema, base, call: options })
     },
 
     async installSkills(source: string, options?: InstallSkillsOptions): Promise<CliResult<InstallSkillsResult>> {
       const useAdd = Boolean(options?.skills?.length || options?.all || isMultiSkillRef(source))
       const subcommand = useAdd ? 'add' : 'install'
-      const args = [subcommand, source]
+      const args = [subcommand]
       if (options?.scope === 'global')
         args.push('--global')
       for (const agent of options?.agents ?? [])
@@ -283,7 +292,15 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
           args.push('--all')
         }
       }
-      const result = await execJson(subcommand, args, installDataSchema, base, options, useAdd)
+      const result = await execJson({
+        command: subcommand,
+        args,
+        positionals: [source],
+        schema: installDataSchema,
+        base,
+        call: options,
+        acceptNonZero: useAdd ? data => (data.failed?.length ?? 0) > 0 : undefined,
+      })
       if (result._tag === 'Err')
         return result
       return ok({
@@ -307,7 +324,7 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
         args.push('--dry-run')
       if (options?.frozenLockfile)
         args.push('--frozen-lockfile')
-      const result = await execJson('install', args, installDataSchema, base, options)
+      const result = await execJson({ command: 'install', args, schema: installDataSchema, base, call: options })
       if (result._tag === 'Err')
         return result
       return ok({
@@ -327,7 +344,7 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
         args.push('--all')
       for (const agent of options?.agents ?? [])
         args.push('--agent', agent)
-      return execJson('list', args, listDataSchema, base, options)
+      return execJson({ command: 'list', args, schema: listDataSchema, base, call: options })
     },
 
     async removeSkills(names: readonly string[], options?: RemoveSkillsOptions): Promise<CliResult<RemoveSkillsResult>> {
@@ -335,10 +352,17 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
       const removed: string[] = []
       const failed: RemoveSkillFailure[] = []
       for (const name of names) {
-        const args = ['remove', name]
+        const args = ['remove']
         if (scope === 'global')
           args.push('--global')
-        const result = await execJson('remove', args, removeDataSchema, base, options)
+        const result = await execJson({
+          command: 'remove',
+          args,
+          positionals: [name],
+          schema: removeDataSchema,
+          base,
+          call: options,
+        })
         if (result._tag === 'Ok') {
           removed.push(...result.value.removed)
         }
@@ -357,30 +381,41 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
     },
 
     searchSkills(query: string, options?: SearchSkillsOptions) {
-      const args = ['search', query]
+      const args = ['search']
       if (options?.limit !== undefined)
         args.push('--limit', String(options.limit))
-      return execJson('search', args, searchDataSchema, base, options)
+      return execJson({ command: 'search', args, positionals: [query], schema: searchDataSchema, base, call: options })
     },
 
     verifySkills(options?: VerifySkillsOptions) {
       const args = ['verify']
-      if (options?.skill)
-        args.push(options.skill)
-      return execJson('verify', args, verifyDataSchema, base, options)
+      return execJson({
+        command: 'verify',
+        args,
+        positionals: options?.skill ? [options.skill] : undefined,
+        schema: verifyDataSchema,
+        base,
+        call: options,
+      })
     },
 
     checkUpdates(options?: CheckUpdatesOptions) {
       const args = ['update', '--check']
-      if (options?.skill)
-        args.push(options.skill)
       if (options?.source)
         args.push('--source', options.source)
-      return execJson('update', args, updateCheckDataSchema, base, options, true)
+      return execJson({
+        command: 'update',
+        args,
+        positionals: options?.skill ? [options.skill] : undefined,
+        schema: updateCheckDataSchema,
+        base,
+        call: options,
+        acceptNonZero: () => true,
+      })
     },
 
     runSkill(source: string, options?: RunSkillOptions) {
-      const args = ['run', source]
+      const args = ['run']
       for (const file of options?.files ?? [])
         args.push('--file', file)
       if (options?.revision)
@@ -389,7 +424,7 @@ export function createSkilldCli(base: SkilldCliOptions = {}): SkilldCli {
         args.push('--direct')
       if (options?.allow?.length)
         args.push('--allow', options.allow.join(','))
-      return execJson('run', args, zRecordSchema, base, options)
+      return execJson({ command: 'run', args, positionals: [source], schema: zRecordSchema, base, call: options })
     },
   }
 }

@@ -394,7 +394,7 @@ export const failureEnvelopeSchema = z.object({
   error: z.object({
     code: z.string(),
     message: z.string(),
-    retryable: z.boolean(),
+    retryable: z.boolean().default(false),
     nextStep: z.string().optional(),
   }),
 })

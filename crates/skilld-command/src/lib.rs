@@ -709,13 +709,65 @@ pub struct ListedSkillTarget {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum JsonLockedSource {
+    Local {
+        path: String,
+    },
+    BundledSkilld,
+    Remote {
+        source: String,
+        #[serde(rename = "commitSha")]
+        commit_sha: String,
+        #[serde(rename = "skillPath")]
+        skill_path: String,
+    },
+}
+
+impl From<&LockedSource> for JsonLockedSource {
+    fn from(source: &LockedSource) -> Self {
+        match source {
+            LockedSource::Local { path } => Self::Local { path: path.clone() },
+            LockedSource::BundledSkilld => Self::BundledSkilld,
+            LockedSource::Remote {
+                source,
+                commit_sha,
+                skill_path,
+            } => Self::Remote {
+                source: source.clone(),
+                commit_sha: commit_sha.clone(),
+                skill_path: skill_path.clone(),
+            },
+        }
+    }
+}
+
+impl From<LockedSource> for JsonLockedSource {
+    fn from(source: LockedSource) -> Self {
+        match source {
+            LockedSource::Local { path } => Self::Local { path },
+            LockedSource::BundledSkilld => Self::BundledSkilld,
+            LockedSource::Remote {
+                source,
+                commit_sha,
+                skill_path,
+            } => Self::Remote {
+                source,
+                commit_sha,
+                skill_path,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedInstalledSkill {
     pub name: String,
     pub scope: &'static str,
     pub path: String,
     pub status: &'static str,
-    pub source: LockedSource,
+    pub source: JsonLockedSource,
     pub source_status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
@@ -742,7 +794,7 @@ pub struct ListReport {
 pub struct RestorePlanEntry {
     pub name: String,
     pub status: &'static str,
-    pub source: LockedSource,
+    pub source: JsonLockedSource,
     pub source_status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub renamed_from: Option<String>,
@@ -779,7 +831,7 @@ pub struct VerifyReport {
 struct JsonInstalledSkill<'a> {
     name: &'a str,
     target_paths: Vec<String>,
-    source: &'a LockedSource,
+    source: JsonLockedSource,
     source_status: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     renamed_from: Option<&'a str>,
@@ -798,7 +850,7 @@ impl<'a> From<&'a InstalledSkill> for JsonInstalledSkill<'a> {
                 .iter()
                 .map(|path| path.display().to_string())
                 .collect(),
-            source: &skill.source,
+            source: JsonLockedSource::from(&skill.source),
             source_status: skill.source_status,
             renamed_from: skill.renamed_from.as_deref(),
             page_url: skill.page_url.as_deref(),
@@ -977,7 +1029,7 @@ pub trait Host {
                     scope: active_scope.as_str(),
                     path: String::new(),
                     status: "tracked",
-                    source: LockedSource::BundledSkilld,
+                    source: JsonLockedSource::BundledSkilld,
                     source_status: "local",
                     renamed_from: None,
                     targets: Vec::new(),
@@ -2107,7 +2159,7 @@ fn dispatch<H: Host>(
                                 installed_skills.extend(installed);
                             }
                             Err(error) if error.code == "RATE_LIMITED" => {
-                                stopped = Some((listing.items.len() - index, error));
+                                stopped = Some((index, listing.items.len() - index, error));
                                 break;
                             }
                             Err(error) => failures.push((item.name.clone(), error)),
@@ -2116,7 +2168,7 @@ fn dispatch<H: Host>(
                     lines.extend(install_cautions(&installed_skills));
                     let json_installed: Vec<JsonInstalledSkill<'_>> =
                         installed_skills.iter().map(Into::into).collect();
-                    let json_failures: Vec<JsonAddFailure<'_>> = failures
+                    let mut json_failures: Vec<JsonAddFailure<'_>> = failures
                         .iter()
                         .map(|(skill, error)| JsonAddFailure {
                             skill,
@@ -2124,6 +2176,15 @@ fn dispatch<H: Host>(
                             message: &error.message,
                         })
                         .collect();
+                    if let Some((start_index, _, ref error)) = stopped {
+                        for item in &listing.items[start_index..] {
+                            json_failures.push(JsonAddFailure {
+                                skill: &item.name,
+                                code: error.code,
+                                message: &error.message,
+                            });
+                        }
+                    }
                     let data = serde_json::json!({
                         "scope": options.scope.as_str(),
                         "installed": json_installed,
@@ -2137,7 +2198,7 @@ fn dispatch<H: Host>(
                             exit_code: 0,
                         });
                     }
-                    let remaining = stopped.as_ref().map_or(0, |(remaining, _)| *remaining);
+                    let remaining = stopped.as_ref().map_or(0, |(_, remaining, _)| *remaining);
                     lines.push(Line::warn(format!(
                         "skilld installed {} of {} Skills from {reference}.",
                         listing.items.len() - failures.len() - remaining,
@@ -2149,7 +2210,7 @@ fn dispatch<H: Host>(
                             error.code, error.message
                         ))));
                     }
-                    if let Some((remaining, error)) = stopped {
+                    if let Some((_, remaining, error)) = stopped {
                         lines.push(Line::error(screen_message(&format!(
                             "{}: {}",
                             error.code, error.message
@@ -4114,7 +4175,7 @@ impl Host for LocalHost {
                     scope: current_scope.as_str(),
                     path: view.canonical_path.display().to_string(),
                     status,
-                    source: view.skill.source,
+                    source: JsonLockedSource::from(view.skill.source),
                     source_status: view.skill.source_status.as_str(),
                     renamed_from: view.skill.source_name,
                     targets,
@@ -4193,7 +4254,7 @@ impl Host for LocalHost {
             entries.push(RestorePlanEntry {
                 name: view.name,
                 status,
-                source: view.skill.source,
+                source: JsonLockedSource::from(view.skill.source),
                 source_status: view.skill.source_status.as_str(),
                 renamed_from: view.skill.source_name,
                 targets,

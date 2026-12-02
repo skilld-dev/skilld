@@ -344,6 +344,26 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, vec!["core-lint", "core-format"]);
+    let first_source = &added["data"]["installed"][0]["source"];
+    assert_eq!(first_source["type"], "remote");
+    assert_eq!(first_source["commitSha"], "1".repeat(40));
+    assert_eq!(first_source["skillPath"], "skills/core-lint");
+    assert!(first_source.get("commit_sha").is_none());
+    assert!(first_source.get("skill_path").is_none());
+
+    let (code, listed_remote, stderr) = run_json(&host, &["skilld", "list", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let listed_source = &listed_remote["data"]["skills"][0]["source"];
+    assert_eq!(listed_source["type"], "remote");
+    assert_eq!(listed_source["commitSha"], "1".repeat(40));
+    assert_eq!(listed_source["skillPath"], "skills/core-format");
+
+    let (code, dry_remote, stderr) = run_json(&host, &["skilld", "install", "--dry-run", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let dry_source = &dry_remote["data"]["entries"][0]["source"];
+    assert_eq!(dry_source["type"], "remote");
+    assert_eq!(dry_source["commitSha"], "1".repeat(40));
+    assert_eq!(dry_source["skillPath"], "skills/core-format");
 
     // Install a skill from a second repo
     let (code, _, stderr) = run_json(
@@ -379,4 +399,90 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
         .map(|s| s["name"].as_str().unwrap())
         .collect();
     assert_eq!(checked_names, vec!["core-format", "core-lint"]);
+}
+
+struct RateLimitedAfterFirstRemote;
+
+impl RemoteProvider for RateLimitedAfterFirstRemote {
+    fn search(&self, _: &str, _: u8) -> Result<SearchResponse, RemoteError> {
+        unreachable!()
+    }
+    fn list_skills(&self, reference: &MultiSkillRef) -> Result<SkillListing, RemoteError> {
+        MultiRepoRemote.list_skills(reference)
+    }
+    fn prepare(
+        &self,
+        selector: &RemoteSelector,
+        direct: bool,
+    ) -> Result<PreparedRemoteSkill, RemoteError> {
+        let name = match &selector.source().selector {
+            skilld_core::SourceSelector::NamedSkill { name } => name.as_str(),
+            skilld_core::SourceSelector::Path { path } => path.rsplit('/').next().unwrap(),
+        };
+        if name == "core-lint" {
+            return MultiRepoRemote.prepare(selector, direct);
+        }
+        Err(RemoteError::new("RATE_LIMITED", "Too many requests."))
+    }
+    fn prepare_exact(
+        &self,
+        _: &RemoteSelector,
+        _: &CommitSha,
+        _: bool,
+    ) -> Result<PreparedRemoteSkill, RemoteError> {
+        unreachable!()
+    }
+    fn source_state(
+        &self,
+        _: &RemoteSelector,
+        _: &str,
+        _: &str,
+    ) -> Result<RemoteSourceState, RemoteError> {
+        unreachable!()
+    }
+    fn latest_commit(
+        &self,
+        _: &RemoteSelector,
+        _: bool,
+    ) -> Result<RemoteLatestCommit, RemoteError> {
+        unreachable!()
+    }
+    fn compare_updates(
+        &self,
+        _: &[RemoteUpdateComparison],
+    ) -> Result<Vec<RemoteUpdateResult>, RemoteError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn add_json_reports_rate_limited_and_remaining_skills_in_failed() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path().join("project");
+    let data = temp.path().join("data");
+    fs::create_dir_all(&project).unwrap();
+    let host =
+        LocalHost::new(project, data).with_remote_provider(Arc::new(RateLimitedAfterFirstRemote));
+
+    let (code, output, stderr) = run_json(
+        &host,
+        &[
+            "skilld",
+            "add",
+            "acme/skills",
+            "--all",
+            "--agent",
+            "codex",
+            "--json",
+        ],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert_eq!(output["data"]["installed"].as_array().unwrap().len(), 1);
+    assert_eq!(output["data"]["installed"][0]["name"], "core-lint");
+    let failed = output["data"]["failed"].as_array().unwrap();
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["skill"], "core-format");
+    assert_eq!(failed[0]["code"], "RATE_LIMITED");
+    assert_eq!(failed[1]["skill"], "extra-docs");
+    assert_eq!(failed[1]["code"], "RATE_LIMITED");
 }
