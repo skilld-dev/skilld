@@ -26,10 +26,12 @@ pub struct Fingerprint {
 pub struct ForeignRecord {
     pub lockfile: PathBuf,
     pub name: String,
+    pub skill_name: Option<String>,
     pub source: String,
     pub source_type: String,
     pub skill_path: Option<String>,
     pub revision: Option<String>,
+    pub commit: Option<String>,
     pub expected_tree: Option<String>,
     pub expected_content: Option<String>,
     pub lock_sha256: String,
@@ -322,9 +324,11 @@ fn read_lock_bytes(path: &Path) -> Result<Vec<u8>, CommandError> {
 
 fn parse_lock(bytes: &[u8], global: bool) -> Result<Value, CommandError> {
     let UniqueValue(document) = serde_json::from_slice(bytes).map_err(|_| invalid_lock())?;
-    if document.get("version").and_then(Value::as_u64) != Some(if global { 3 } else { 1 })
-        || document.get("skills").and_then(Value::as_object).is_none()
-    {
+    let valid_version = matches!(
+        (global, document.get("version").and_then(Value::as_u64)),
+        (true, Some(3)) | (false, Some(1 | 2))
+    );
+    if !valid_version || document.get("skills").and_then(Value::as_object).is_none() {
         return Err(invalid_lock());
     }
     Ok(document)
@@ -350,6 +354,13 @@ fn records_from_document(
             if !safe_component(name) || !entry.is_object() {
                 return Err(invalid_lock());
             }
+            let skill_name = optional_text(entry, "skillName", 255)?;
+            if skill_name
+                .as_ref()
+                .is_some_and(|value| !safe_component(value))
+            {
+                return Err(invalid_lock());
+            }
             let source = required_text(entry, "source", 4096)?;
             let source_type = required_text(entry, "sourceType", 64)?;
             if !safe_component(&source_type)
@@ -366,6 +377,13 @@ fn records_from_document(
                 return Err(invalid_lock());
             }
             let revision = optional_text(entry, "ref", 1024)?;
+            let commit = optional_text(entry, "commit", 40)?;
+            if commit.as_ref().is_some_and(|sha| {
+                sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }) {
+                return Err(invalid_lock());
+            }
+            let commit = commit.map(|sha| sha.to_ascii_lowercase());
             let raw_hash = optional_text(
                 entry,
                 if global {
@@ -391,10 +409,12 @@ fn records_from_document(
             Ok(ForeignRecord {
                 lockfile: path.to_owned(),
                 name: name.clone(),
+                skill_name,
                 source,
                 source_type,
                 skill_path,
                 revision,
+                commit,
                 expected_tree,
                 expected_content,
                 lock_sha256: lock_sha256.clone(),

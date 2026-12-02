@@ -71,6 +71,7 @@ fn every_project_signal_selects_the_matching_agent_target() {
                 targets: vec![],
                 mode: None,
                 allowed_behaviors: Vec::new(),
+                rename: None,
             })
             .unwrap();
 
@@ -145,6 +146,7 @@ fn every_runtime_signal_selects_the_matching_agent_target() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
+            rename: None,
         })
         .unwrap();
 
@@ -195,6 +197,7 @@ fn every_new_agent_target_resolves_its_global_and_project_paths() {
                 targets: vec![agent],
                 mode: None,
                 allowed_behaviors: Vec::new(),
+                rename: None,
             })
             .unwrap();
 
@@ -226,6 +229,7 @@ fn a_first_party_skills_directory_alone_does_not_select_openclaw() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
+            rename: None,
         })
         .unwrap();
 
@@ -270,6 +274,7 @@ fn overridden_agent_homes_receive_global_installs_and_detection() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
+            rename: None,
         })
         .unwrap();
 
@@ -312,6 +317,7 @@ fn an_existing_global_target_directory_is_detected() {
         targets: vec![],
         mode: None,
         allowed_behaviors: Vec::new(),
+        rename: None,
     })
     .unwrap();
 
@@ -348,6 +354,7 @@ fn a_global_symlink_install_resolves_from_the_agent_skills_directory() {
         targets: vec![AgentTargetId::ClaudeCode],
         mode: Some(InstallMode::Symlink),
         allowed_behaviors: Vec::new(),
+        rename: None,
     })
     .unwrap();
 
@@ -383,6 +390,7 @@ fn install_detected(host: &LocalHost, root: &Path, scope: InstallScope) -> Vec<A
         targets: vec![],
         mode: None,
         allowed_behaviors: Vec::new(),
+        rename: None,
     })
     .unwrap();
     host.view("example", scope)
@@ -481,6 +489,7 @@ fn an_explicit_only_target_installs_when_named() {
                 targets: vec![agent],
                 mode: None,
                 allowed_behaviors: Vec::new(),
+                rename: None,
             })
             .unwrap();
 
@@ -579,4 +588,70 @@ fn a_bare_astrbot_data_directory_alone_does_not_select_astrbot() {
 
     assert_eq!(targets, [AgentTargetId::Cursor]);
     assert!(!project.join("data/skills/example").exists());
+}
+
+#[test]
+fn antigravity_global_installs_write_to_gemini_config_skills() {
+    for agent in [AgentTargetId::Antigravity, AgentTargetId::AntigravityCli] {
+        let temporary = tempfile::tempdir().unwrap();
+        let project = temporary.path().join("project");
+        let home = temporary.path().join("home");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let host = host_with_home(&project, &temporary.path().join("data"), &home);
+
+        host.install_request(InstallRequest {
+            operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+            scope: InstallScope::Global,
+            targets: vec![agent],
+            mode: None,
+            allowed_behaviors: Vec::new(),
+            rename: None,
+        })
+        .unwrap();
+
+        assert!(
+            home.join(".gemini/config/skills/example/SKILL.md").exists(),
+            "{}",
+            agent.as_str()
+        );
+    }
+}
+
+#[test]
+fn project_only_targets_reject_explicit_global_installs_and_skip_blanket_all() {
+    let temporary = tempfile::tempdir().unwrap();
+    let project = temporary.path().join("project");
+    let home = temporary.path().join("home");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let host = host_with_home(&project, &temporary.path().join("data"), &home);
+
+    let err = host
+        .install_request(InstallRequest {
+            operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+            scope: InstallScope::Global,
+            targets: vec![AgentTargetId::Eve],
+            mode: None,
+            allowed_behaviors: Vec::new(),
+            rename: None,
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "GLOBAL_INSTALL_UNSUPPORTED");
+
+    let all_targets = skilld_core::parse_agent_targets(&["*".to_owned()]).unwrap();
+    host.install_request(InstallRequest {
+        operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+        scope: InstallScope::Global,
+        targets: all_targets,
+        mode: None,
+        allowed_behaviors: Vec::new(),
+        rename: None,
+    })
+    .unwrap();
+    assert!(home.join(".claude/skills/example/SKILL.md").exists());
+    assert!(home.join(".grok/skills/example/SKILL.md").exists());
+    assert!(home.join(".vibe/skills/example/SKILL.md").exists());
+    assert!(home.join(".autohand/skills/example/SKILL.md").exists());
+    assert!(home.join(".config/agents/skills/example/SKILL.md").exists());
 }

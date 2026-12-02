@@ -251,8 +251,8 @@ The index has one line per Skill with its run command. It loads no Skill.
 
 `skilld add` installs the Skills the same ref names. It accepts the `skilld install` flags.
 A normal terminal asks which Skills to install when several are listed.
-Agents, pipes, CI, and `--plain` require `--all` when several Skills are listed.
-One listed Skill installs without a picker. `add` does not support JSON output.
+Agents, pipes, CI, and `--plain` require `--all` or `--skill <pattern>` when several Skills are listed.
+One listed Skill installs without a picker.
 
 ```sh
 skilld add antfu/skills --all --agent codex
@@ -504,8 +504,8 @@ Account deletion needs skilld.dev in a browser.
 
 ### JSON output
 
-Use `--json` for stable output with `search`, `run`, `update --check`, `view` of a registry ref, and every command in the two sections above.
-The `data` field of each answer is the skilld.dev API answer as skilld.dev sent it.
+Use `--json` for stable output with `agents`, `doctor`, `sync`, `search`, `run`, `install`, `add`, `list`, `remove`, `verify`, `update --check`, `view` of a registry ref, and every command in the two sections above.
+The `data` field of each answer carries the structured command result or skilld.dev API answer.
 A command whose API answer has no body returns `"data": null`.
 
 Run `skilld install --help` for every Agent target value.

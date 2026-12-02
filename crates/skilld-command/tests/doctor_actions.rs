@@ -349,6 +349,47 @@ fn migration_preserves_recorded_source_ref() {
 }
 
 #[test]
+fn migration_pins_recorded_commit_from_v2_project_lock() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("app");
+    let skill_dir = project.join(".agents/skills/example");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(skill_dir.join("SKILL.md"), TEXT).unwrap();
+    let commit = "1".repeat(40);
+    fs::write(
+        project.join("skills-lock.json"),
+        json!({
+            "version": 2,
+            "skills": {
+                "example": {
+                    "source": "owner/repository",
+                    "sourceType": "github",
+                    "ref": "main",
+                    "commit": commit,
+                    "skillPath": "skills/example/SKILL.md",
+                    "computedHash": "a".repeat(64)
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let host = LocalHost::new(project.clone(), root.path().join(".skilld"))
+        .with_remote_provider(Arc::new(Remote { text: TEXT.into() }));
+    let report = host
+        .doctor_scan(&DoctorOptions::for_root(&project))
+        .unwrap();
+    let plan = host.doctor_plan(&report, 0, DoctorAction::Migrate).unwrap();
+    assert!(
+        plan.preview
+            .source
+            .as_deref()
+            .unwrap()
+            .contains(&format!("#commit:{commit}"))
+    );
+}
+
+#[test]
 fn unscanned_subagent_targets_block_foreign_lock_removal() {
     let (root, host) = fixture();
     let mut value = lock(root.path());

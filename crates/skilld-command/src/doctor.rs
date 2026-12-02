@@ -202,7 +202,7 @@ impl SkillLocation {
     rename_all_fields = "camelCase"
 )]
 pub enum DoctorOwner {
-    SkillsSh { record: ForeignRecord },
+    SkillsSh { record: Box<ForeignRecord> },
     Skilld { store: PathBuf },
     Pnpm { package: String, version: String },
     Plugin,
@@ -941,7 +941,7 @@ fn owner(
         }
         if let Some(record) = locks[&lock].iter().find(|r| r.name == name) {
             return DoctorOwner::SkillsSh {
-                record: record.clone(),
+                record: Box::new(record.clone()),
             };
         }
     }

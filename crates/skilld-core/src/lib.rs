@@ -35,7 +35,7 @@ pub use remote::{
 use serde::{Deserialize, Serialize};
 pub use target::{
     AGENT_TARGETS, ALL_AGENT_TARGETS, AgentTarget, AgentTargetId, GlobalTargetPath,
-    TargetDetection, TargetSelection, parse_agent_targets, select_target_ids,
+    TargetDetection, TargetSelection, closest_agent_target, parse_agent_targets, select_target_ids,
 };
 pub use update::{
     CommitAuthor, CommitHistory, CommitSha, CommitSummary, NotTrackedReason, UpdateFailure,
@@ -203,10 +203,13 @@ pub struct InstallRequest {
     pub mode: Option<InstallMode>,
     /// Behavior ids the user approved for this install.
     pub allowed_behaviors: Vec<String>,
+    /// Install one Skill under a new name, recording the upstream name in the lockfile.
+    pub rename: Option<SkillName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DomainError {
+    GlobalInstallUnsupported(String),
     InvalidInstallMode(String),
     InvalidSkillName(String),
     InvalidSkillPath(PathBuf),
@@ -217,6 +220,7 @@ pub enum DomainError {
 impl DomainError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::GlobalInstallUnsupported(_) => "GLOBAL_INSTALL_UNSUPPORTED",
             Self::InvalidInstallMode(_) => "INVALID_INSTALL_MODE",
             Self::InvalidSkillName(_) | Self::InvalidSkillPath(_) => "INVALID_SOURCE",
             Self::InvalidTarget(_) => "INVALID_TARGET",
@@ -228,12 +232,27 @@ impl DomainError {
 impl fmt::Display for DomainError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::GlobalInstallUnsupported(target) => {
+                write!(
+                    formatter,
+                    "Agent target does not support global installs: {target}"
+                )
+            }
             Self::InvalidInstallMode(mode) => write!(formatter, "invalid install mode: {mode}"),
             Self::InvalidSkillName(name) => write!(formatter, "invalid Skill name: {name}"),
             Self::InvalidSkillPath(path) => {
                 write!(formatter, "invalid local Skill path: {}", path.display())
             }
-            Self::InvalidTarget(target) => write!(formatter, "unknown Agent target: {target}"),
+            Self::InvalidTarget(target) => {
+                if let Some(suggestion) = closest_agent_target(target) {
+                    write!(
+                        formatter,
+                        "unknown Agent target: {target}. Did you mean {suggestion}?"
+                    )
+                } else {
+                    write!(formatter, "unknown Agent target: {target}")
+                }
+            }
             Self::TargetRequired => write!(
                 formatter,
                 "select an Agent target with --agent or configure agent.targets"
