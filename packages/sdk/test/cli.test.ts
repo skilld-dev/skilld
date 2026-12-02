@@ -144,6 +144,37 @@ describe('skilld-sdk/cli runner contract', () => {
 
     await cli.searchSkills('--help', { limit: 5 })
     expect(calls[2]).toEqual(['search', '--limit', '5', '--json', '--', '--help'])
+
+    await cli.installSkills('gh:acme/skills')
+    expect(calls[3]).toEqual(['add', '--all', '--json', '--', 'gh:acme/skills'])
+
+    await cli.installSkills('github:acme/skills')
+    expect(calls[4]).toEqual(['add', '--all', '--json', '--', 'github:acme/skills'])
+
+    await cli.installSkills('github:acme/skills/core-lint')
+    expect(calls[5]).toEqual(['install', '--json', '--', 'github:acme/skills/core-lint'])
+  })
+
+  it('reports mid-flight AbortSignal cancellations as ProcessFailure with reason aborted', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'skilld-sdk-abort-'))
+    const script = join(dir, 'hang.mjs')
+    try {
+      await writeFile(script, 'setTimeout(() => {}, 10_000)\n')
+      const cli = createSkilldCli({ executable: script })
+      const controller = new AbortController()
+      const pending = cli.getSupportedAgents({ signal: controller.signal })
+      setTimeout(() => controller.abort(new Error('cancelled by caller')), 50)
+      const result = await pending
+      expect(result._tag).toBe('Err')
+      if (result._tag === 'Err') {
+        expect(result.error._tag).toBe('ProcessFailure')
+        if (result.error._tag === 'ProcessFailure')
+          expect(result.error.reason).toBe('aborted')
+      }
+    }
+    finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('collects per-skill CommandFailure items in removeSkills', async () => {
