@@ -13,6 +13,7 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./cli": "./src/cli/index.ts",
     "./contract": "./src/contract/index.ts",
     "./openapi.json": "./generated/openapi.v1.json"
   },
@@ -22,6 +23,10 @@
       ".": {
         "types": "./dist/index.d.mts",
         "default": "./dist/index.mjs"
+      },
+      "./cli": {
+        "types": "./dist/cli.d.mts",
+        "default": "./dist/cli.mjs"
       },
       "./contract": {
         "types": "./dist/contract.d.mts",

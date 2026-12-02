@@ -146,6 +146,27 @@ import document from 'skilld-sdk/openapi.json' with { type: 'json' }
 `skilld-sdk/contract` exports the operation descriptors and their [Zod](https://zod.dev) schemas.
 `skilld.execute(operation, input)` calls an operation by its descriptor.
 
+## Local CLI API (`skilld-sdk/cli`)
+
+Import `skilld-sdk/cli` in Node.js to manage local Agent targets and Skills through the native `skilld` executable without shell parsing.
+
+```ts
+import { createSkilldCli } from 'skilld-sdk/cli'
+
+const cli = createSkilldCli({ cwd: process.cwd() })
+
+const detected = await cli.detectAgents()
+const installed = await cli.installSkills('antfu/skills', {
+  skills: ['vue*'],
+  agents: ['codex'],
+})
+const listed = await cli.listSkills()
+```
+
+Every call invokes `skilld ... --json`, parses the answer with Zod, and returns a tagged `CliResult` (`Ok` or `Err` with `CommandFailure` or `ProcessFailure`).
+Pass `executable`, `cwd`, `env`, or a custom `runner` to `createSkilldCli` for explicit dependencies.
+Standalone exports (`getSupportedAgents`, `detectAgents`, `installSkills`, `restoreSkills`, `listSkills`, `removeSkills`, `searchSkills`, `verifySkills`, `checkUpdates`, `runSkill`) use the default client.
+
 ## Versioning
 
 The API version is the URL major: `/api/v1`.
