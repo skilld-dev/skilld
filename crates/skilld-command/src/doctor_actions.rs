@@ -71,9 +71,13 @@ fn source_selector(record: &ForeignRecord) -> Result<RemoteSelector, CommandErro
         let path = if path == "SKILL.md" { "." } else { path };
         format!("github:{}/{}", record.source, path)
     } else {
-        format!("{}/{}", record.source, record.name)
+        let upstream_name = record.skill_name.as_deref().unwrap_or(&record.name);
+        format!("{}/{}", record.source, upstream_name)
     };
-    if let Some(reference) = &record.revision {
+    if let Some(commit) = &record.commit {
+        source.push_str("#commit:");
+        source.push_str(commit);
+    } else if let Some(reference) = &record.revision {
         source.push('#');
         source.push_str(reference);
     }

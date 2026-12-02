@@ -239,6 +239,72 @@ fn project_content_hash_is_distinct_from_git_tree() {
 }
 
 #[test]
+fn project_lock_v2_reads_commit_skill_name_and_empty_migrated_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("skills-lock.json");
+    let hash = "b".repeat(64);
+    let commit = "1234567890abcdef1234567890abcdef12345678";
+    fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "version": 2,
+            "skills": {
+                "custom-name": {
+                    "source": "owner/repository",
+                    "sourceType": "github",
+                    "ref": "main",
+                    "commit": commit,
+                    "skillPath": "skills/original/SKILL.md",
+                    "skillName": "original",
+                    "installMode": "copy",
+                    "computedHash": hash
+                },
+                "migrated": {
+                    "source": "owner/other",
+                    "sourceType": "github",
+                    "computedHash": ""
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let records = read_foreign_lock(&path, false).unwrap();
+    let renamed = records.iter().find(|r| r.name == "custom-name").unwrap();
+    assert_eq!(renamed.commit.as_deref(), Some(commit));
+    assert_eq!(renamed.skill_name.as_deref(), Some("original"));
+    assert_eq!(renamed.expected_content.as_deref(), Some(hash.as_str()));
+    assert_eq!(renamed.revision.as_deref(), Some("main"));
+    let migrated = records.iter().find(|r| r.name == "migrated").unwrap();
+    assert_eq!(migrated.expected_content, None);
+    assert_eq!(migrated.commit, None);
+    assert_eq!(migrated.skill_name, None);
+    let updated: Value =
+        serde_json::from_slice(&foreign_lock_without(&path, renamed).unwrap()).unwrap();
+    assert_eq!(updated["version"], 2);
+    assert!(updated["skills"].get("custom-name").is_none());
+    assert!(updated["skills"].get("migrated").is_some());
+}
+
+#[test]
+fn project_lock_v2_rejects_invalid_commit_or_skill_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("skills-lock.json");
+    for input in [
+        json!({"version":3,"skills":{}}),
+        json!({"version":2,"skills":{"example":{"source":"owner/repo","sourceType":"github","commit":"not-a-sha","computedHash":""}}}),
+        json!({"version":2,"skills":{"example":{"source":"owner/repo","sourceType":"github","skillName":"../escape","computedHash":""}}}),
+    ] {
+        fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(
+            read_foreign_lock(&path, false).unwrap_err().code,
+            "DOCTOR_INVALID_LOCKFILE",
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn foreign_lock_rejects_malformed_versions_records_and_paths() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(".skill-lock.json");
