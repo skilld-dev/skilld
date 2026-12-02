@@ -324,11 +324,10 @@ fn read_lock_bytes(path: &Path) -> Result<Vec<u8>, CommandError> {
 
 fn parse_lock(bytes: &[u8], global: bool) -> Result<Value, CommandError> {
     let UniqueValue(document) = serde_json::from_slice(bytes).map_err(|_| invalid_lock())?;
-    let valid_version = match (global, document.get("version").and_then(Value::as_u64)) {
-        (true, Some(3)) => true,
-        (false, Some(1 | 2)) => true,
-        _ => false,
-    };
+    let valid_version = matches!(
+        (global, document.get("version").and_then(Value::as_u64)),
+        (true, Some(3)) | (false, Some(1 | 2))
+    );
     if !valid_version || document.get("skills").and_then(Value::as_object).is_none() {
         return Err(invalid_lock());
     }

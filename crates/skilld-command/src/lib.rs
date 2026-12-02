@@ -50,6 +50,7 @@ pub use run::{
     BEHAVIOR_CAVEAT, BehaviorDecision, FileContent, FileKind, PulledFile, RunOutcome, SkillOrigin,
     SupportingFile, TransientSkill, describe_behavior, held_behaviors,
 };
+use serde::Serialize;
 use skilld_core::{
     AGENT_TARGETS, AgentTargetId, CommitHistory, CommitSha, DomainError, GlobalTargetPath,
     InstallMode, InstallOperation, InstallRequest, InstallScope, InstallSource, ListedSkill,
@@ -68,7 +69,7 @@ use output::{
 
 /// An Agent without the skilld Skill reads `--help` first. It names every command
 /// that answers in JSON; a test keeps it in step with `supports_json`.
-const JSON_COMMANDS_HELP: &str = "Agents: add --json to doctor, sync, search, run, update --check, view with a registry ref,\nbrowse, trending, tracks, index, curators, account, like, unlike, likes, watch,\nunwatch, watches, changes, stars, collection, and tokens. Read data when _tag is Success.\nOther commands answer in text. Add --plain to them for stable text.";
+const JSON_COMMANDS_HELP: &str = "Agents: add --json to agents, doctor, sync, search, run, install, add, list, remove,\nverify, update --check, view with a registry ref, browse, trending, tracks, index,\ncurators, account, like, unlike, likes, watch, unwatch, watches, changes, stars,\ncollection, and tokens. Read data when _tag is Success.\nOther commands answer in text. Add --plain to them for stable text.";
 
 /// How many Skills `skilld search` asks for without `--limit`.
 const DEFAULT_SEARCH_LIMIT: u8 = 20;
@@ -123,6 +124,15 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// List supported or detected Agent targets.
+    Agents {
+        /// Check Agent target detection in the global scope.
+        #[arg(short = 'g', long)]
+        global: bool,
+        /// Show only Agent targets detected in this environment.
+        #[arg(long)]
+        detected: bool,
+    },
     /// Sweep Skill files and review source ownership, copies, and cleanup actions.
     Doctor {
         #[command(flatten)]
@@ -198,11 +208,17 @@ enum Command {
             long_help = "Install the Skill under a new name. Updates the folder, lockfile key, and SKILL.md name."
         )]
         rename: Option<String>,
+        /// Show what a lockfile restore would do without changing files.
+        #[arg(long)]
+        dry_run: bool,
+        /// Verify locked Skills match recorded hashes without changing files.
+        #[arg(long, conflicts_with = "dry_run")]
+        frozen_lockfile: bool,
     },
     /// Install Skills from a Repository, curator, or collection.
     #[command(
-        long_about = "Install Skills from a GitHub Repository or collection.\n\nGive REF as:\n  OWNER/REPOSITORY\n      Choose Skills from the Repository.\n  @LOGIN\n      Choose Skills from the curator's collections.\n  @LOGIN/SLUG\n      Choose Skills from one collection.\n  Any SOURCE skilld install accepts\n      Install that one Skill.\n\nA normal terminal asks which Skills to install.\nIf selection cannot run, use --all to install every listed Skill.\n--plain changes the output format only. add does not support --json.\n\nFiles install in the current project for detected agents.\nUse --agent to choose an agent. Use --global for all projects.\n\nUse skilld run OWNER/REPOSITORY to list the Skills first.\nListing and installation never request registry indexing.\nDelivery failures never switch to direct installation.",
-        after_long_help = "Examples:\n  skilld add skilld-dev/skills\n  skilld add skilld-dev/skills --all --agent codex\n  skilld add skilld-dev/skills --all --direct\n  skilld add @harlan-zw/nuxt --all --global"
+        long_about = "Install Skills from a GitHub Repository or collection.\n\nGive REF as:\n  OWNER/REPOSITORY\n      Choose Skills from the Repository.\n  @LOGIN\n      Choose Skills from the curator's collections.\n  @LOGIN/SLUG\n      Choose Skills from one collection.\n  Any SOURCE skilld install accepts\n      Install that one Skill.\n\nA normal terminal asks which Skills to install.\nIf selection cannot run, use --all or --skill to choose listed Skills.\n\nFiles install in the current project for detected agents.\nUse --agent to choose an agent. Use --global for all projects.\n\nUse skilld run OWNER/REPOSITORY to list the Skills first.\nListing and installation never request registry indexing.\nDelivery failures never switch to direct installation.",
+        after_long_help = "Examples:\n  skilld add skilld-dev/skills\n  skilld add skilld-dev/skills --all --agent codex\n  skilld add skilld-dev/skills --skill 'core-*' --agent codex\n  skilld add skilld-dev/skills --all --direct\n  skilld add @harlan-zw/nuxt --all --global"
     )]
     Add {
         /// The Repository, curator, collection, or Skill source to install.
@@ -235,6 +251,13 @@ enum Command {
             long_help = "Install every listed Skill without asking which ones.\nIf selection cannot run, several Skills require this flag.\nSkill behavior approval still applies."
         )]
         all: bool,
+        #[arg(
+            short = 's',
+            long = "skill",
+            value_name = "PATTERN",
+            long_help = "Install listed Skills whose name matches PATTERN (supports globs such as 'core-*'). Repeat --skill for several."
+        )]
+        skills: Vec<String>,
         #[arg(
             long = "allow",
             value_name = "BEHAVIORS",
@@ -289,6 +312,12 @@ enum Command {
         /// List Skills in the global scope.
         #[arg(short = 'g', long)]
         global: bool,
+        /// List Skills from both project and global scopes.
+        #[arg(long, conflicts_with = "global")]
+        all: bool,
+        /// Filter Skills installed for these Agent targets. Repeat --agent for several.
+        #[arg(long = "agent", value_name = "AGENT")]
+        agents: Vec<String>,
     },
     /// View an installed Skill, or a Skill, Repository, curator, or collection on skilld.dev.
     #[command(
@@ -315,13 +344,16 @@ enum Command {
     Update {
         /// One installed Skill name. Without it, every installed Skill updates.
         skill: Option<String>,
+        /// Only check or update Skills from this source (e.g. OWNER/REPOSITORY).
+        #[arg(long, value_name = "SOURCE", conflicts_with = "skill")]
+        source: Option<String>,
         /// Check update relations without changing files.
         #[arg(long)]
         check: bool,
         /// Select Skill updates in a terminal.
         #[arg(
             long,
-            conflicts_with_all = ["skill", "check", "json", "plain"]
+            conflicts_with_all = ["skill", "source", "check", "json", "plain"]
         )]
         interactive: bool,
         /// Update Skills in the global scope.
@@ -649,6 +681,140 @@ pub struct InstalledSkill {
     pub renamed_from: Option<String>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentReportEntry {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub project_skills_dir: &'static str,
+    pub global_skills_dir: Option<String>,
+    pub detection: &'static str,
+    pub detected: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsReport {
+    pub scope: &'static str,
+    pub detected_only: bool,
+    pub agents: Vec<AgentReportEntry>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedSkillTarget {
+    pub agent: AgentTargetId,
+    pub mode: InstallMode,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedInstalledSkill {
+    pub name: String,
+    pub scope: &'static str,
+    pub path: String,
+    pub status: &'static str,
+    pub source: LockedSource,
+    pub source_status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
+    pub targets: Vec<ListedSkillTarget>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LockFilePaths {
+    pub project: String,
+    pub global: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListReport {
+    pub scope: &'static str,
+    pub skills: Vec<ListedInstalledSkill>,
+    pub lock_files: LockFilePaths,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePlanEntry {
+    pub name: String,
+    pub status: &'static str,
+    pub source: LockedSource,
+    pub source_status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub renamed_from: Option<String>,
+    pub targets: Vec<ListedSkillTarget>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePlan {
+    pub scope: &'static str,
+    pub dry_run: bool,
+    pub frozen_lockfile: bool,
+    pub entries: Vec<RestorePlanEntry>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReportEntry {
+    pub name: String,
+    pub source_status: &'static str,
+    pub status: &'static str,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifyReport {
+    pub skills: Vec<VerifyReportEntry>,
+    #[serde(skip)]
+    pub lines: Vec<Line>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonInstalledSkill<'a> {
+    name: &'a str,
+    target_paths: Vec<String>,
+    source: &'a LockedSource,
+    source_status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    renamed_from: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    page_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name_warning: Option<&'a str>,
+}
+
+impl<'a> From<&'a InstalledSkill> for JsonInstalledSkill<'a> {
+    fn from(skill: &'a InstalledSkill) -> Self {
+        Self {
+            name: &skill.name,
+            target_paths: skill
+                .target_paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
+            source: &skill.source,
+            source_status: skill.source_status,
+            renamed_from: skill.renamed_from.as_deref(),
+            page_url: skill.page_url.as_deref(),
+            name_warning: skill.name_warning.as_deref(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JsonAddFailure<'a> {
+    skill: &'a str,
+    code: &'static str,
+    message: &'a str,
+}
+
 pub trait Host {
     fn doctor(
         &self,
@@ -757,6 +923,84 @@ pub trait Host {
         ))
     }
 
+    fn verify_detailed(&self, name: Option<&str>) -> Result<VerifyReport, CommandError> {
+        let lines = self.verify(name)?;
+        Ok(VerifyReport {
+            skills: Vec::new(),
+            lines,
+        })
+    }
+
+    fn agents_report(
+        &self,
+        scope: InstallScope,
+        detected_only: bool,
+    ) -> Result<AgentsReport, CommandError> {
+        let agents = if detected_only {
+            Vec::new()
+        } else {
+            AGENT_TARGETS
+                .iter()
+                .map(|target| AgentReportEntry {
+                    id: target.id.as_str(),
+                    display_name: target.display_name,
+                    project_skills_dir: target.project_skills_dir,
+                    global_skills_dir: None,
+                    detection: match target.detection {
+                        skilld_core::TargetDetection::Detected => "detected",
+                        skilld_core::TargetDetection::ExplicitOnly => "explicit",
+                    },
+                    detected: false,
+                })
+                .collect()
+        };
+        Ok(AgentsReport {
+            scope: scope.as_str(),
+            detected_only,
+            agents,
+        })
+    }
+
+    fn list_detailed(
+        &self,
+        scope: Option<InstallScope>,
+        _agents: &[AgentTargetId],
+    ) -> Result<ListReport, CommandError> {
+        let active_scope = scope.unwrap_or(InstallScope::Project);
+        let names = self.list(active_scope)?;
+        Ok(ListReport {
+            scope: scope.map_or("all", InstallScope::as_str),
+            skills: names
+                .into_iter()
+                .map(|name| ListedInstalledSkill {
+                    name,
+                    scope: active_scope.as_str(),
+                    path: String::new(),
+                    status: "tracked",
+                    source: LockedSource::BundledSkilld,
+                    source_status: "local",
+                    renamed_from: None,
+                    targets: Vec::new(),
+                })
+                .collect(),
+            lock_files: LockFilePaths {
+                project: String::new(),
+                global: String::new(),
+            },
+        })
+    }
+
+    fn restore_check(
+        &self,
+        _scope: InstallScope,
+        _dry_run: bool,
+        _frozen_lockfile: bool,
+    ) -> Result<RestorePlan, CommandError> {
+        Err(CommandError::unsupported_host(
+            "Lockfile restore check is unavailable on this host",
+        ))
+    }
+
     fn update(
         &self,
         _name: Option<&str>,
@@ -766,6 +1010,21 @@ pub trait Host {
         Err(CommandError::unsupported_host(
             "Skill update is unavailable on this host",
         ))
+    }
+
+    fn update_filtered(
+        &self,
+        name: Option<&str>,
+        source: Option<&str>,
+        scope: InstallScope,
+        allowed: &[String],
+    ) -> Result<Vec<Line>, CommandError> {
+        if source.is_some() {
+            return Err(CommandError::unsupported_host(
+                "Filtered Skill update is unavailable on this host",
+            ));
+        }
+        self.update(name, scope, allowed)
     }
 
     fn update_selected(&self, items: &[UpdatePlanItem]) -> Result<Vec<Line>, CommandError> {
@@ -779,6 +1038,19 @@ pub trait Host {
         Err(CommandError::unsupported_host(
             "Skill update checks are unavailable on this host",
         ))
+    }
+
+    fn update_check_filtered(
+        &self,
+        name: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<UpdatePlanV1, CommandError> {
+        if source.is_some() {
+            return Err(CommandError::unsupported_host(
+                "Filtered Skill update checks are unavailable on this host",
+            ));
+        }
+        self.update_check(name)
     }
 
     fn outdated(&self, _all: bool, _platform: CommandPlatform) -> Result<Vec<Line>, CommandError> {
@@ -1088,10 +1360,15 @@ enum CommandOutput {
     Doctor(doctor::DoctorReport),
     Sync(SyncReport),
     Screen(Screen),
+    /// One command with both a rendered screen and a structured JSON payload.
+    Structured {
+        command: &'static str,
+        screen: Screen,
+        data: serde_json::Value,
+        exit_code: u8,
+    },
     /// One public API answer: JSON carries the answer, text carries the screen.
     Api(discover::ApiOutput),
-    /// Work that finished with part of it failed. It prints, then exits 1.
-    IncompleteScreen(Screen),
     Search(SearchOutcome),
     UpdateCheck(UpdatePlanV1),
     Run(RunOutcome),
@@ -1193,7 +1470,7 @@ where
     if mode == OutputMode::JsonV1 && !supports_json(&cli.command) {
         let error = CommandError::usage(
             "UNSUPPORTED_OUTPUT",
-            "JSON output is available for sync, search, run, update --check, view of a registry ref, and every skilld.dev account and discovery command",
+            "JSON output is available for agents, doctor, sync, search, run, install, add, list, remove, verify, update --check, view of a registry ref, and every skilld.dev account and discovery command",
         );
         if stderr.write_all(&render_error(&error, mode)).is_err() {
             return CommandResult { exit_code: 2 };
@@ -1231,6 +1508,29 @@ where
                 OutputMode::Plain { .. } | OutputMode::JsonV1 => screen.render_plain(),
             };
             write_success(bytes.as_bytes(), mode, stdout, stderr)
+        }
+        Ok(CommandOutput::Structured {
+            command,
+            screen,
+            data,
+            exit_code,
+        }) => {
+            let bytes = match mode {
+                OutputMode::Human { color, width, .. } => {
+                    screen.render_human_width(color, width).into_bytes()
+                }
+                OutputMode::Plain { .. } => screen.render_plain().into_bytes(),
+                OutputMode::JsonV1 => match output::render_api(command, &data) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        let _ = stderr.write_all(&render_error(&error, mode));
+                        return CommandResult {
+                            exit_code: error.exit_code(),
+                        };
+                    }
+                },
+            };
+            write_success_with_exit(&bytes, mode, stdout, stderr, exit_code)
         }
         Ok(CommandOutput::Sync(report)) => {
             let screen = Screen::new(report.lines());
@@ -1270,13 +1570,6 @@ where
                 },
             };
             write_success(&bytes, mode, stdout, stderr)
-        }
-        Ok(CommandOutput::IncompleteScreen(screen)) => {
-            let bytes = match mode {
-                OutputMode::Human { color, width, .. } => screen.render_human_width(color, width),
-                OutputMode::Plain { .. } | OutputMode::JsonV1 => screen.render_plain(),
-            };
-            write_success_with_exit(bytes.as_bytes(), mode, stdout, stderr, 1)
         }
         Ok(CommandOutput::Search(outcome)) => match render_search(&outcome, mode) {
             Ok(bytes) => write_success(&bytes, mode, stdout, stderr),
@@ -1529,10 +1822,16 @@ fn requested_output(args: &[OsString]) -> (bool, bool) {
 /// Whether one command can answer `--json`.
 fn supports_json(command: &Command) -> bool {
     match command {
-        Command::Doctor { .. }
+        Command::Agents { .. }
+        | Command::Doctor { .. }
         | Command::Sync { .. }
         | Command::Search { .. }
         | Command::Run { .. }
+        | Command::Install { .. }
+        | Command::Add { .. }
+        | Command::List { .. }
+        | Command::Remove { .. }
+        | Command::Verify { .. }
         | Command::Update { check: true, .. }
         | Command::Browse { .. }
         | Command::Trending { .. }
@@ -1559,6 +1858,8 @@ fn supports_json(command: &Command) -> bool {
 
 fn display_path(args: &[OsString]) -> String {
     let commands = [
+        "agents",
+        "doctor",
         "sync",
         "search",
         "install",
@@ -1659,6 +1960,36 @@ fn dispatch<H: Host>(
     platform: CommandPlatform,
 ) -> Result<CommandOutput, CommandError> {
     match command {
+        Command::Agents { global, detected } => {
+            let report = host.agents_report(scope(global), detected)?;
+            let header = if detected {
+                format!(
+                    "Detected Agent targets · {} · {}",
+                    report.scope,
+                    report.agents.len()
+                )
+            } else {
+                format!("Agent targets · {} · {}", report.scope, report.agents.len())
+            };
+            let lines = report
+                .agents
+                .iter()
+                .map(|agent| {
+                    let marker = if agent.detected { " (detected)" } else { "" };
+                    Line::item(format!("{} · {}{marker}", agent.id, agent.display_name))
+                })
+                .collect();
+            let screen = Screen::with_header(header, lines)
+                .with_empty_hint("No Agent targets detected in this environment.");
+            let data = serde_json::to_value(&report)
+                .map_err(|_| CommandError::service("Agent target output could not be encoded"))?;
+            Ok(CommandOutput::Structured {
+                command: "agents",
+                screen,
+                data,
+                exit_code: 0,
+            })
+        }
         Command::Doctor { options } => host.doctor(&options).map(CommandOutput::Doctor),
         Command::Sync {
             manifest,
@@ -1684,6 +2015,7 @@ fn dispatch<H: Host>(
             mode,
             direct,
             all,
+            skills,
             allow,
             rename,
         } => {
@@ -1696,7 +2028,15 @@ fn dispatch<H: Host>(
                 .with_allowed_behaviors(approved_behaviors(allow)?)
                 .with_rename(rename);
             match reference {
-                SkillRef::Skill(source) => install(host, Some(source), options, direct),
+                SkillRef::Skill(source) => {
+                    if !skills.is_empty() {
+                        return Err(CommandError::usage(
+                            "INVALID_ARGUMENT",
+                            "--skill requires a Repository, curator, or collection ref that names several Skills.",
+                        ));
+                    }
+                    install_with_command(host, Some(source), options, direct, false, false, "add")
+                }
                 SkillRef::Many(reference)
                     if direct && !matches!(reference, MultiSkillRef::Repository { .. }) =>
                 {
@@ -1713,7 +2053,12 @@ fn dispatch<H: Host>(
                         list_skills(host, &reference)?
                     };
                     let total = listing.items.len();
-                    let listing = if all {
+                    let listing = if !skills.is_empty() {
+                        SkillListing {
+                            items: filter_listed_by_globs(&listing.items, &skills)?,
+                            ..listing
+                        }
+                    } else if all {
                         listing
                     } else {
                         SkillListing {
@@ -1722,11 +2067,20 @@ fn dispatch<H: Host>(
                         }
                     };
                     if listing.items.is_empty() {
-                        return Ok(CommandOutput::Screen(Screen::new(vec![Line::item(
-                            format!(
-                                "You chose no Skills of the {total} {reference} names. skilld installed none."
-                            ),
-                        )])));
+                        let screen = Screen::new(vec![Line::item(format!(
+                            "You chose no Skills of the {total} {reference} names. skilld installed none."
+                        ))]);
+                        let data = serde_json::json!({
+                            "scope": options.scope.as_str(),
+                            "installed": [],
+                            "failed": [],
+                        });
+                        return Ok(CommandOutput::Structured {
+                            command: "add",
+                            screen,
+                            data,
+                            exit_code: 0,
+                        });
                     }
                     if options.rename.is_some() && listing.items.len() != 1 {
                         return Err(CommandError::usage(
@@ -1760,8 +2114,28 @@ fn dispatch<H: Host>(
                         }
                     }
                     lines.extend(install_cautions(&installed_skills));
+                    let json_installed: Vec<JsonInstalledSkill<'_>> =
+                        installed_skills.iter().map(Into::into).collect();
+                    let json_failures: Vec<JsonAddFailure<'_>> = failures
+                        .iter()
+                        .map(|(skill, error)| JsonAddFailure {
+                            skill,
+                            code: error.code,
+                            message: &error.message,
+                        })
+                        .collect();
+                    let data = serde_json::json!({
+                        "scope": options.scope.as_str(),
+                        "installed": json_installed,
+                        "failed": json_failures,
+                    });
                     if failures.is_empty() && stopped.is_none() {
-                        return Ok(CommandOutput::Screen(Screen::new(lines)));
+                        return Ok(CommandOutput::Structured {
+                            command: "add",
+                            screen: Screen::new(lines),
+                            data,
+                            exit_code: 0,
+                        });
                     }
                     let remaining = stopped.as_ref().map_or(0, |(remaining, _)| *remaining);
                     lines.push(Line::warn(format!(
@@ -1784,7 +2158,12 @@ fn dispatch<H: Host>(
                             "skilld left {remaining} Skills for later. Run the same command again to take them."
                         )));
                     }
-                    Ok(CommandOutput::IncompleteScreen(Screen::new(lines)))
+                    Ok(CommandOutput::Structured {
+                        command: "add",
+                        screen: Screen::new(lines),
+                        data,
+                        exit_code: 1,
+                    })
                 }
             }
         }
@@ -1796,6 +2175,8 @@ fn dispatch<H: Host>(
             direct,
             allow,
             rename,
+            dry_run,
+            frozen_lockfile,
         } => {
             let rename = rename
                 .map(skilld_core::SkillName::parse)
@@ -1804,7 +2185,15 @@ fn dispatch<H: Host>(
             let options = InstallOptions::parse(global, &agents, mode.as_deref())?
                 .with_allowed_behaviors(approved_behaviors(allow)?)
                 .with_rename(rename);
-            install(host, source, options, direct)
+            install_with_command(
+                host,
+                source,
+                options,
+                direct,
+                dry_run,
+                frozen_lockfile,
+                "install",
+            )
         }
         Command::Run {
             source,
@@ -1871,18 +2260,46 @@ fn dispatch<H: Host>(
             }
             Ok(CommandOutput::Run(outcome))
         }
-        Command::List { global } => host.list(scope(global)).map(|names| {
-            let label = if global { "global" } else { "project" };
-            CommandOutput::Screen(
-                Screen::with_header(
-                    format!("Installed Skills · {label} · {}", names.len()),
-                    names.into_iter().map(Line::item).collect(),
-                )
-                .with_empty_hint(
-                    "No Skills installed here. Find Skills with skilld search <query>.",
+        Command::List {
+            global,
+            all,
+            agents,
+        } => {
+            let filter_agents = parse_agent_targets(&agents).map_err(CommandError::domain)?;
+            let selected_scope = if all { None } else { Some(scope(global)) };
+            let report = host.list_detailed(selected_scope, &filter_agents)?;
+            let screen = Screen::with_header(
+                format!(
+                    "Installed Skills · {} · {}",
+                    report.scope,
+                    report.skills.len()
                 ),
+                report
+                    .skills
+                    .iter()
+                    .map(|skill| {
+                        let label = match (all, skill.status) {
+                            (true, "tracked") => format!("{} ({})", skill.name, skill.scope),
+                            (true, status) => {
+                                format!("{} ({}, {status})", skill.name, skill.scope)
+                            }
+                            (false, "tracked") => skill.name.clone(),
+                            (false, status) => format!("{} ({status})", skill.name),
+                        };
+                        Line::item(label)
+                    })
+                    .collect(),
             )
-        }),
+            .with_empty_hint("No Skills installed here. Find Skills with skilld search <query>.");
+            let data = serde_json::to_value(&report)
+                .map_err(|_| CommandError::service("Skill list output could not be encoded"))?;
+            Ok(CommandOutput::Structured {
+                command: "list",
+                screen,
+                data,
+                exit_code: 0,
+            })
+        }
         Command::View { skill, global } => match discover::registry_ref(&skill)? {
             None => render_view(host.view(&skill, scope(global))?)
                 .map(|lines| CommandOutput::Screen(Screen::new(lines))),
@@ -2049,10 +2466,18 @@ fn dispatch<H: Host>(
             ..
         } => account::revoke_token(host.api()?, id).map(CommandOutput::Api),
         Command::Remove { skill, global } => {
-            host.remove(&skill, scope(global))?;
-            Ok(CommandOutput::Screen(Screen::new(vec![Line::success(
-                format!("Removed Skill {skill}."),
-            )])))
+            let active_scope = scope(global);
+            host.remove(&skill, active_scope)?;
+            let data = serde_json::json!({
+                "scope": active_scope.as_str(),
+                "removed": [skill.clone()],
+            });
+            Ok(CommandOutput::Structured {
+                command: "remove",
+                screen: Screen::new(vec![Line::success(format!("Removed Skill {skill}."))]),
+                data,
+                exit_code: 0,
+            })
         }
         Command::Auth {
             command: AuthCommand::Status,
@@ -2164,6 +2589,7 @@ fn dispatch<H: Host>(
         }
         Command::Update {
             skill,
+            source,
             check,
             interactive,
             global,
@@ -2175,16 +2601,24 @@ fn dispatch<H: Host>(
                     "Interactive Skill update needs a native terminal host",
                 ))
             } else if check {
-                host.update_check(skill.as_deref())
+                host.update_check_filtered(skill.as_deref(), source.as_deref())
                     .map(CommandOutput::UpdateCheck)
             } else {
-                host.update(skill.as_deref(), scope(global), &allow)
+                host.update_filtered(skill.as_deref(), source.as_deref(), scope(global), &allow)
                     .map(|lines| CommandOutput::Screen(Screen::new(lines)))
             }
         }
-        Command::Verify { skill } => host
-            .verify(skill.as_deref())
-            .map(|lines| CommandOutput::Screen(Screen::new(lines))),
+        Command::Verify { skill } => {
+            let report = host.verify_detailed(skill.as_deref())?;
+            let data = serde_json::to_value(&report)
+                .map_err(|_| CommandError::service("Skill verify output could not be encoded"))?;
+            Ok(CommandOutput::Structured {
+                command: "verify",
+                screen: Screen::new(report.lines),
+                data,
+                exit_code: 0,
+            })
+        }
         Command::Outdated { all } => host
             .outdated(all, platform)
             .map(|lines| CommandOutput::Screen(Screen::new(lines))),
@@ -2229,13 +2663,46 @@ impl InstallOptions {
 }
 
 /// Install one Skill source, or restore the lockfile when SOURCE is absent.
-fn install<H: Host>(
+fn install_with_command<H: Host>(
     host: &H,
     source: Option<String>,
     options: InstallOptions,
     direct: bool,
+    dry_run: bool,
+    frozen_lockfile: bool,
+    command: &'static str,
 ) -> Result<CommandOutput, CommandError> {
     let scope = options.scope;
+    if source.is_some() && (dry_run || frozen_lockfile) {
+        return Err(CommandError::input(
+            "--dry-run and --frozen-lockfile apply to lockfile restore. Omit SOURCE to restore .skills/skilld-lock.yaml.",
+        ));
+    }
+    if source.is_none() && (dry_run || frozen_lockfile) {
+        let plan = host.restore_check(scope, dry_run, frozen_lockfile)?;
+        let header = if frozen_lockfile {
+            format!(
+                "Verified lockfile · {} · {}",
+                plan.scope,
+                plan.entries.len()
+            )
+        } else {
+            format!("Restore plan · {} · {}", plan.scope, plan.entries.len())
+        };
+        let lines = plan
+            .entries
+            .iter()
+            .map(|entry| Line::item(format!("{} ({})", entry.name, entry.status)))
+            .collect();
+        let data = serde_json::to_value(&plan)
+            .map_err(|_| CommandError::service("Restore plan output could not be encoded"))?;
+        return Ok(CommandOutput::Structured {
+            command,
+            screen: Screen::with_header(header, lines),
+            data,
+            exit_code: 0,
+        });
+    }
     let operation = match source {
         Some(source) => match (direct, InstallSource::parse(&source)) {
             (true, InstallSource::Remote(source)) => {
@@ -2285,7 +2752,55 @@ fn install<H: Host>(
         lines.extend(render_installed(skill)?);
     }
     lines.extend(install_cautions(&installed));
-    Ok(CommandOutput::Screen(Screen::new(lines)))
+    let json_installed: Vec<JsonInstalledSkill<'_>> = installed.iter().map(Into::into).collect();
+    let data = serde_json::json!({
+        "scope": scope.as_str(),
+        "dryRun": false,
+        "installed": json_installed,
+    });
+    Ok(CommandOutput::Structured {
+        command,
+        screen: Screen::new(lines),
+        data,
+        exit_code: 0,
+    })
+}
+
+fn filter_listed_by_globs(
+    items: &[ListedSkill],
+    patterns: &[String],
+) -> Result<Vec<ListedSkill>, CommandError> {
+    let mut matchers = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        let matcher = globset::GlobBuilder::new(pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|error| {
+                CommandError::usage(
+                    "INVALID_ARGUMENT",
+                    format!("invalid --skill pattern `{pattern}`: {error}"),
+                )
+            })?
+            .compile_matcher();
+        matchers.push((pattern.as_str(), matcher));
+    }
+    for (pattern, matcher) in &matchers {
+        if !items.iter().any(|item| matcher.is_match(&item.name)) {
+            return Err(CommandError::operation(
+                "SKILL_NOT_FOUND",
+                format!("no listed Skill matches --skill pattern `{pattern}`"),
+            ));
+        }
+    }
+    Ok(items
+        .iter()
+        .filter(|item| {
+            matchers
+                .iter()
+                .any(|(_, matcher)| matcher.is_match(&item.name))
+        })
+        .cloned()
+        .collect())
 }
 
 /// Install through the chosen source path. Delivery errors never change it.
@@ -2919,10 +3434,9 @@ impl LocalHost {
                         global_target_root(global_dir, &self.target_roots)
                     }
                 };
-                Some(
-                    absolute(&root)
-                        .and_then(|root| ResolvedTarget::new(target.id, root).map_err(CommandError::store)),
-                )
+                Some(absolute(&root).and_then(|root| {
+                    ResolvedTarget::new(target.id, root).map_err(CommandError::store)
+                }))
             })
             .collect()
     }
@@ -2974,9 +3488,9 @@ impl LocalHost {
                 if blanket_all {
                     continue;
                 }
-                return Err(CommandError::domain(
-                    DomainError::GlobalInstallUnsupported(agent.to_string()),
-                ));
+                return Err(CommandError::domain(DomainError::GlobalInstallUnsupported(
+                    agent.to_string(),
+                )));
             } else {
                 return Err(CommandError::domain(DomainError::InvalidTarget(
                     agent.to_string(),
@@ -3503,6 +4017,205 @@ impl Host for LocalHost {
         self.store(scope).list(&known).map_err(CommandError::store)
     }
 
+    fn agents_report(
+        &self,
+        scope: InstallScope,
+        detected_only: bool,
+    ) -> Result<AgentsReport, CommandError> {
+        let detected = self.detected_targets(scope);
+        let agents = AGENT_TARGETS
+            .iter()
+            .filter_map(|target| {
+                let is_detected = detected.contains(&target.id);
+                if detected_only && !is_detected {
+                    return None;
+                }
+                let global_skills_dir = target.global_skills_dir.map(|path| {
+                    let root = global_target_root(path, &self.target_roots);
+                    absolute(&root).unwrap_or(root).display().to_string()
+                });
+                Some(AgentReportEntry {
+                    id: target.id.as_str(),
+                    display_name: target.display_name,
+                    project_skills_dir: target.project_skills_dir,
+                    global_skills_dir,
+                    detection: match target.detection {
+                        skilld_core::TargetDetection::Detected => "detected",
+                        skilld_core::TargetDetection::ExplicitOnly => "explicit",
+                    },
+                    detected: is_detected,
+                })
+            })
+            .collect();
+        Ok(AgentsReport {
+            scope: scope.as_str(),
+            detected_only,
+            agents,
+        })
+    }
+
+    fn list_detailed(
+        &self,
+        scope: Option<InstallScope>,
+        agents: &[AgentTargetId],
+    ) -> Result<ListReport, CommandError> {
+        let scopes = match scope {
+            Some(scope) => vec![scope],
+            None => vec![InstallScope::Project, InstallScope::Global],
+        };
+        let mut skills = Vec::new();
+        for current_scope in scopes {
+            let known = self.known_targets(current_scope)?;
+            let store = self.store(current_scope);
+            let names = store.list(&known).map_err(CommandError::store)?;
+            for name in names {
+                let skill_name =
+                    skilld_core::SkillName::parse(name.clone()).map_err(CommandError::domain)?;
+                let view = store
+                    .view(&skill_name, &known)
+                    .map_err(CommandError::store)?;
+                if !agents.is_empty()
+                    && !view
+                        .skill
+                        .targets
+                        .iter()
+                        .any(|target| agents.contains(&target.agent))
+                {
+                    continue;
+                }
+                let status = if !view.canonical_path.exists() {
+                    "missing"
+                } else {
+                    match store.verify_content(&skill_name, &known) {
+                        Ok(_) => "tracked",
+                        Err(StoreError::Conflict(_)) => "modified",
+                        Err(StoreError::NotFound(_)) => "missing",
+                        Err(error) => return Err(CommandError::store(error)),
+                    }
+                };
+                let targets = view
+                    .skill
+                    .targets
+                    .iter()
+                    .filter(|target| agents.is_empty() || agents.contains(&target.agent))
+                    .filter_map(|target| {
+                        known
+                            .iter()
+                            .find(|resolved| resolved.agent == target.agent)
+                            .map(|resolved| ListedSkillTarget {
+                                agent: target.agent,
+                                mode: target.mode,
+                                path: resolved.root.join(&view.name).display().to_string(),
+                            })
+                    })
+                    .collect();
+                skills.push(ListedInstalledSkill {
+                    name: view.name,
+                    scope: current_scope.as_str(),
+                    path: view.canonical_path.display().to_string(),
+                    status,
+                    source: view.skill.source,
+                    source_status: view.skill.source_status.as_str(),
+                    renamed_from: view.skill.source_name,
+                    targets,
+                });
+            }
+        }
+        Ok(ListReport {
+            scope: scope.map_or("all", InstallScope::as_str),
+            skills,
+            lock_files: LockFilePaths {
+                project: self
+                    .store(InstallScope::Project)
+                    .lockfile_path()
+                    .display()
+                    .to_string(),
+                global: self
+                    .store(InstallScope::Global)
+                    .lockfile_path()
+                    .display()
+                    .to_string(),
+            },
+        })
+    }
+
+    fn restore_check(
+        &self,
+        scope: InstallScope,
+        dry_run: bool,
+        frozen_lockfile: bool,
+    ) -> Result<RestorePlan, CommandError> {
+        let known = self.known_targets(scope)?;
+        let store = self.store(scope);
+        let names = store.list(&known).map_err(CommandError::store)?;
+        if names.is_empty() {
+            return Err(CommandError::operation(
+                "LOCKFILE_NOT_FOUND",
+                format!("no installed Skills exist in {} scope", scope.as_str()),
+            ));
+        }
+        let mut entries = Vec::with_capacity(names.len());
+        let mut drifted = Vec::new();
+        for name in names {
+            let skill_name =
+                skilld_core::SkillName::parse(name.clone()).map_err(CommandError::domain)?;
+            let view = store
+                .view(&skill_name, &known)
+                .map_err(CommandError::store)?;
+            let status = if !view.canonical_path.exists() {
+                "missing"
+            } else {
+                match store.verify_content(&skill_name, &known) {
+                    Ok(_) => "current",
+                    Err(StoreError::Conflict(_)) => "modified",
+                    Err(StoreError::NotFound(_)) => "missing",
+                    Err(error) => return Err(CommandError::store(error)),
+                }
+            };
+            if status != "current" {
+                drifted.push(format!("{} ({status})", view.name));
+            }
+            let targets = view
+                .skill
+                .targets
+                .iter()
+                .filter_map(|target| {
+                    known
+                        .iter()
+                        .find(|resolved| resolved.agent == target.agent)
+                        .map(|resolved| ListedSkillTarget {
+                            agent: target.agent,
+                            mode: target.mode,
+                            path: resolved.root.join(&view.name).display().to_string(),
+                        })
+                })
+                .collect();
+            entries.push(RestorePlanEntry {
+                name: view.name,
+                status,
+                source: view.skill.source,
+                source_status: view.skill.source_status.as_str(),
+                renamed_from: view.skill.source_name,
+                targets,
+            });
+        }
+        if frozen_lockfile && !drifted.is_empty() {
+            return Err(CommandError::operation(
+                "FROZEN_LOCKFILE",
+                format!(
+                    "Locked Skills differ from disk under --frozen-lockfile: {}.",
+                    drifted.join(", ")
+                ),
+            ));
+        }
+        Ok(RestorePlan {
+            scope: scope.as_str(),
+            dry_run,
+            frozen_lockfile,
+            entries,
+        })
+    }
+
     fn install(
         &self,
         source: InstallSource,
@@ -3562,7 +4275,9 @@ impl Host for LocalHost {
                 )?;
                 let original_name =
                     skilld_core::SkillName::from_source(&source).map_err(CommandError::domain)?;
-                let name = if let Some(rename) = request.rename.as_ref().filter(|r| *r != &original_name) {
+                let name = if let Some(rename) =
+                    request.rename.as_ref().filter(|r| *r != &original_name)
+                {
                     let staged = stage_local_renamed(&source, rename)?;
                     self.store(request.scope)
                         .install_from_renamed(
@@ -3716,11 +4431,16 @@ impl Host for LocalHost {
     }
 
     fn verify(&self, requested: Option<&str>) -> Result<Vec<Line>, CommandError> {
+        self.verify_detailed(requested).map(|report| report.lines)
+    }
+
+    fn verify_detailed(&self, requested: Option<&str>) -> Result<VerifyReport, CommandError> {
         let scope = InstallScope::Project;
         let known = self.known_targets(scope)?;
         let store = self.store(scope);
         let names = selected_names(&store, &known, requested)?;
         let mut lines = Vec::new();
+        let mut skills = Vec::with_capacity(names.len());
         for name in names {
             let name = skilld_core::SkillName::parse(name).map_err(CommandError::domain)?;
             let view = store
@@ -3750,6 +4470,11 @@ impl Host for LocalHost {
                                 "Verified the source of Skill {}.",
                                 name.as_str()
                             )));
+                            skills.push(VerifyReportEntry {
+                                name: name.as_str().to_owned(),
+                                source_status: view.skill.source_status.as_str(),
+                                status: "verified",
+                            });
                         }
                         RemoteSourceState::Stale { .. } => {
                             return Err(CommandError::operation(
@@ -3765,18 +4490,35 @@ impl Host for LocalHost {
                         format!("Skill {} has an unverified source", name.as_str()),
                     ));
                 }
-                _ => lines.push(Line::plain(format!(
-                    "Checked local Skill {}.",
-                    name.as_str()
-                ))),
+                _ => {
+                    lines.push(Line::plain(format!(
+                        "Checked local Skill {}.",
+                        name.as_str()
+                    )));
+                    skills.push(VerifyReportEntry {
+                        name: name.as_str().to_owned(),
+                        source_status: view.skill.source_status.as_str(),
+                        status: "checked",
+                    });
+                }
             }
         }
-        Ok(lines)
+        Ok(VerifyReport { skills, lines })
     }
 
     fn update(
         &self,
         requested: Option<&str>,
+        scope: InstallScope,
+        allowed: &[String],
+    ) -> Result<Vec<Line>, CommandError> {
+        self.update_filtered(requested, None, scope, allowed)
+    }
+
+    fn update_filtered(
+        &self,
+        requested: Option<&str>,
+        source_filter: Option<&str>,
         scope: InstallScope,
         allowed: &[String],
     ) -> Result<Vec<Line>, CommandError> {
@@ -3791,6 +4533,11 @@ impl Host for LocalHost {
             let view = store
                 .verify_content(&skill_name, &known)
                 .map_err(CommandError::store)?;
+            if let Some(filter) = source_filter
+                && !source_matches_filter(&view.skill.source, filter)
+            {
+                continue;
+            }
             let LockedSource::Remote { source, .. } = &view.skill.source else {
                 continue;
             };
@@ -3992,6 +4739,14 @@ impl Host for LocalHost {
     }
 
     fn update_check(&self, requested: Option<&str>) -> Result<UpdatePlanV1, CommandError> {
+        self.update_check_filtered(requested, None)
+    }
+
+    fn update_check_filtered(
+        &self,
+        requested: Option<&str>,
+        source_filter: Option<&str>,
+    ) -> Result<UpdatePlanV1, CommandError> {
         let scope = InstallScope::Project;
         let known = self.known_targets(scope)?;
         let store = self.store(scope);
@@ -4003,6 +4758,11 @@ impl Host for LocalHost {
             let view = store
                 .verify_content(&skill_name, &known)
                 .map_err(CommandError::store)?;
+            if let Some(filter) = source_filter
+                && !source_matches_filter(&view.skill.source, filter)
+            {
+                continue;
+            }
             let (source, locked_commit_sha) = match &view.skill.source {
                 LockedSource::Local { .. } => {
                     items.push(UpdatePlanItem::new(
@@ -4851,9 +5611,7 @@ fn materialize_remote_as(
 ) -> Result<(StagedRemote, Option<String>), CommandError> {
     let original = prepared.skill_name().map_err(CommandError::remote)?;
     let (name, source_name) = match rename {
-        Some(target) if target != &original => {
-            (target.clone(), Some(original.as_str().to_owned()))
-        }
+        Some(target) if target != &original => (target.clone(), Some(original.as_str().to_owned())),
         _ => (original, None),
     };
     let (_, files) = skilld_core::prepare_unverified_files(prepared.files.clone())
@@ -4874,9 +5632,8 @@ fn materialize_remote_as(
             CommandError::filesystem(format!("cannot stage a Skill directory: {error}"))
         })?;
         let bytes = if source_name.is_some() && file.path == "SKILL.md" {
-            let text = String::from_utf8(file.bytes).map_err(|_| {
-                CommandError::input("SKILL.md must be valid UTF-8 to rename")
-            })?;
+            let text = String::from_utf8(file.bytes)
+                .map_err(|_| CommandError::input("SKILL.md must be valid UTF-8 to rename"))?;
             rewrite_skill_frontmatter_name(&text, name.as_str()).into_bytes()
         } else {
             file.bytes
@@ -4958,9 +5715,8 @@ fn copy_dir_for_rename(
                 CommandError::filesystem(format!("cannot read a Skill file: {error}"))
             })?;
             let bytes = if is_root && file_name == "SKILL.md" {
-                let text = String::from_utf8(bytes).map_err(|_| {
-                    CommandError::input("SKILL.md must be valid UTF-8 to rename")
-                })?;
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| CommandError::input("SKILL.md must be valid UTF-8 to rename"))?;
                 rewrite_skill_frontmatter_name(&text, new_name).into_bytes()
             } else {
                 bytes
@@ -4984,7 +5740,9 @@ fn rehash_source_status(
     store: &LocalStore,
     staged_dir: &Path,
 ) -> Result<skilld_core::SourceStatus, CommandError> {
-    let installed_sha256 = store.source_digest(staged_dir).map_err(CommandError::store)?;
+    let installed_sha256 = store
+        .source_digest(staged_dir)
+        .map_err(CommandError::store)?;
     Ok(match status {
         skilld_core::SourceStatus::Verified {
             artifact_id,
@@ -5072,6 +5830,45 @@ fn selected_names(
         Ok(vec![name.to_owned()])
     } else {
         store.list(known).map_err(CommandError::store)
+    }
+}
+
+fn source_matches_filter(source: &LockedSource, filter: &str) -> bool {
+    let filter = filter.trim().trim_end_matches('/');
+    if filter.is_empty() {
+        return false;
+    }
+    match source {
+        LockedSource::Remote { source, .. } => {
+            if source.eq_ignore_ascii_case(filter) {
+                return true;
+            }
+            if let Ok(selector) = skilld_core::RemoteSelector::parse(source) {
+                let repo_slug = format!(
+                    "{}/{}",
+                    selector.source().owner,
+                    selector.source().repository
+                );
+                let normalized = filter
+                    .strip_prefix("https://github.com/")
+                    .or_else(|| filter.strip_prefix("http://github.com/"))
+                    .or_else(|| filter.strip_prefix("github:"))
+                    .or_else(|| filter.strip_prefix("gh:"))
+                    .or_else(|| filter.strip_prefix("skilld:"))
+                    .unwrap_or(filter)
+                    .trim_end_matches(".git");
+                return repo_slug.eq_ignore_ascii_case(normalized)
+                    || selector
+                        .canonical()
+                        .eq_ignore_ascii_case(&format!("github:{normalized}"))
+                    || selector
+                        .canonical()
+                        .eq_ignore_ascii_case(&format!("skilld:{normalized}"));
+            }
+            false
+        }
+        LockedSource::Local { path } => path == filter,
+        LockedSource::BundledSkilld => filter.eq_ignore_ascii_case("skilld"),
     }
 }
 
@@ -5490,9 +6287,16 @@ mod tests {
     #[test]
     fn root_help_names_exactly_the_commands_that_answer_in_json() {
         let json_commands: &[(&str, &[&str])] = &[
+            ("agents", &["agents"]),
+            ("doctor", &["doctor"]),
             ("sync", &["sync"]),
             ("search", &["search", "vue"]),
             ("run", &["run", "a/b/c"]),
+            ("install", &["install", "a/b/c"]),
+            ("add", &["add", "a/b"]),
+            ("list", &["list"]),
+            ("remove", &["remove", "vue"]),
+            ("verify", &["verify"]),
             ("update --check", &["update", "--check"]),
             ("view with a registry ref", &["view", "a/b/c"]),
             ("browse", &["browse"]),
@@ -5516,13 +6320,8 @@ mod tests {
             ("tokens", &["tokens"]),
         ];
         let text_commands: &[&[&str]] = &[
-            &["install", "a/b/c"],
-            &["add", "a/b"],
-            &["list"],
             &["view", "vue"],
-            &["remove", "vue"],
             &["update"],
-            &["verify"],
             &["outdated"],
             &["auth", "status"],
             &["config", "list"],
@@ -5683,7 +6482,7 @@ mod tests {
                     .then(|| "https://skilld.dev/gh/skilld-dev/skills/vue".to_owned()),
                 external_references: vec![],
                 name_warning: None,
-            renamed_from: None,
+                renamed_from: None,
             };
             self.installs.lock().unwrap().push(request);
             Ok(vec![installed])
@@ -5958,7 +6757,7 @@ mod tests {
                     page_url: None,
                     external_references: vec![],
                     name_warning: None,
-            renamed_from: None,
+                    renamed_from: None,
                 }]),
                 other => panic!("unexpected source: {other:?}"),
             }
@@ -6035,7 +6834,7 @@ mod tests {
                 page_url: None,
                 external_references: vec![],
                 name_warning: None,
-            renamed_from: None,
+                renamed_from: None,
             }])
         }
 
@@ -6103,7 +6902,7 @@ mod tests {
                 page_url: None,
                 external_references: vec![],
                 name_warning: None,
-            renamed_from: None,
+                renamed_from: None,
             }])
         }
 
@@ -6309,7 +7108,7 @@ mod tests {
                         page_url: None,
                         external_references: vec![],
                         name_warning: None,
-            renamed_from: None,
+                        renamed_from: None,
                     }])
                 }
                 InstallSource::DirectRemote(_) => Err(CommandError::operation(
@@ -6437,7 +7236,7 @@ mod tests {
                         page_url: None,
                         external_references: vec![],
                         name_warning: None,
-            renamed_from: None,
+                        renamed_from: None,
                     }])
                 }
                 other => panic!("unexpected source: {other:?}"),

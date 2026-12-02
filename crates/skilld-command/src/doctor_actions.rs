@@ -245,7 +245,7 @@ impl LocalHost {
                     "pnpm owns this Skill. Update or remove its package with pnpm.",
                 ));
             }
-            DoctorOwner::SkillsSh { record } => Some(record.clone()),
+            DoctorOwner::SkillsSh { record } => Some((**record).clone()),
             DoctorOwner::Unknown if action == DoctorAction::Remove => None,
             _ => {
                 return Err(failure(

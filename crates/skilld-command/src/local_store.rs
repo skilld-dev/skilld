@@ -1160,7 +1160,7 @@ impl LocalStore {
         })
     }
 
-    fn lockfile_path(&self) -> PathBuf {
+    pub fn lockfile_path(&self) -> PathBuf {
         self.root.join(LOCKFILE_NAME)
     }
 
