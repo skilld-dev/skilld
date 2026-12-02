@@ -580,3 +580,66 @@ fn a_bare_astrbot_data_directory_alone_does_not_select_astrbot() {
     assert_eq!(targets, [AgentTargetId::Cursor]);
     assert!(!project.join("data/skills/example").exists());
 }
+
+#[test]
+fn antigravity_global_installs_write_to_gemini_config_skills() {
+    for agent in [AgentTargetId::Antigravity, AgentTargetId::AntigravityCli] {
+        let temporary = tempfile::tempdir().unwrap();
+        let project = temporary.path().join("project");
+        let home = temporary.path().join("home");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let host = host_with_home(&project, &temporary.path().join("data"), &home);
+
+        host.install_request(InstallRequest {
+            operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+            scope: InstallScope::Global,
+            targets: vec![agent],
+            mode: None,
+            allowed_behaviors: Vec::new(),
+        })
+        .unwrap();
+
+        assert!(
+            home.join(".gemini/config/skills/example/SKILL.md").exists(),
+            "{}",
+            agent.as_str()
+        );
+    }
+}
+
+#[test]
+fn project_only_targets_reject_explicit_global_installs_and_skip_blanket_all() {
+    let temporary = tempfile::tempdir().unwrap();
+    let project = temporary.path().join("project");
+    let home = temporary.path().join("home");
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let host = host_with_home(&project, &temporary.path().join("data"), &home);
+
+    let err = host
+        .install_request(InstallRequest {
+            operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+            scope: InstallScope::Global,
+            targets: vec![AgentTargetId::Eve],
+            mode: None,
+            allowed_behaviors: Vec::new(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, "GLOBAL_INSTALL_UNSUPPORTED");
+
+    let all_targets = skilld_core::parse_agent_targets(&["*".to_owned()]).unwrap();
+    host.install_request(InstallRequest {
+        operation: InstallOperation::Install(InstallSource::Local(source(temporary.path()))),
+        scope: InstallScope::Global,
+        targets: all_targets,
+        mode: None,
+        allowed_behaviors: Vec::new(),
+    })
+    .unwrap();
+    assert!(home.join(".claude/skills/example/SKILL.md").exists());
+    assert!(home.join(".grok/skills/example/SKILL.md").exists());
+    assert!(home.join(".vibe/skills/example/SKILL.md").exists());
+    assert!(home.join(".autohand/skills/example/SKILL.md").exists());
+    assert!(home.join(".config/agents/skills/example/SKILL.md").exists());
+}

@@ -80,6 +80,12 @@ pub enum AgentTargetId {
     Neovate,
     Pochi,
     Adal,
+    AutohandCode,
+    Eve,
+    Grok,
+    MistralVibe,
+    Promptscript,
+    Universal,
 }
 
 impl AgentTargetId {
@@ -158,10 +164,21 @@ impl AgentTargetId {
             Self::Neovate => "neovate",
             Self::Pochi => "pochi",
             Self::Adal => "adal",
+            Self::AutohandCode => "autohand-code",
+            Self::Eve => "eve",
+            Self::Grok => "grok",
+            Self::MistralVibe => "mistral-vibe",
+            Self::Promptscript => "promptscript",
+            Self::Universal => "universal",
         }
     }
 
     pub fn parse(value: &str) -> Result<Self, DomainError> {
+        match value {
+            "hermes-agent" => return Ok(Self::Hermes),
+            "kiro-cli" => return Ok(Self::Kiro),
+            _ => {}
+        }
         AGENT_TARGETS
             .iter()
             .find(|target| target.id.as_str() == value)
@@ -203,7 +220,7 @@ pub struct AgentTarget {
     pub id: AgentTargetId,
     pub display_name: &'static str,
     pub project_skills_dir: &'static str,
-    pub global_skills_dir: GlobalTargetPath,
+    pub global_skills_dir: Option<GlobalTargetPath>,
     pub detection: TargetDetection,
 }
 
@@ -219,532 +236,573 @@ impl AgentTarget {
     }
 }
 
-pub const AGENT_TARGETS: [AgentTarget; 73] = [
+pub const AGENT_TARGETS: [AgentTarget; 79] = [
     AgentTarget {
         id: AgentTargetId::ClaudeCode,
         display_name: "Claude Code",
         project_skills_dir: ".claude/skills",
-        global_skills_dir: GlobalTargetPath::ClaudeHome("skills"),
+        global_skills_dir: Some(GlobalTargetPath::ClaudeHome("skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Cursor,
         display_name: "Cursor",
         project_skills_dir: ".cursor/skills",
-        global_skills_dir: GlobalTargetPath::Home(".cursor/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".cursor/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Windsurf,
         display_name: "Windsurf",
         project_skills_dir: ".windsurf/skills",
-        global_skills_dir: GlobalTargetPath::Home(".codeium/windsurf/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".codeium/windsurf/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Cline,
         display_name: "Cline",
         project_skills_dir: ".cline/skills",
-        global_skills_dir: GlobalTargetPath::Home(".cline/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".cline/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Codex,
         display_name: "Codex",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::GithubCopilot,
         display_name: "GitHub Copilot",
         project_skills_dir: ".github/skills",
-        global_skills_dir: GlobalTargetPath::Home(".copilot/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".copilot/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::GeminiCli,
         display_name: "Gemini CLI",
         project_skills_dir: ".gemini/skills",
-        global_skills_dir: GlobalTargetPath::Home(".gemini/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".gemini/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Goose,
         display_name: "Goose",
         project_skills_dir: ".goose/skills",
-        global_skills_dir: GlobalTargetPath::ConfigHome("goose/skills"),
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("goose/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Amp,
         display_name: "Amp",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::ConfigHome("agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("agents/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Opencode,
         display_name: "OpenCode",
         project_skills_dir: ".opencode/skills",
-        global_skills_dir: GlobalTargetPath::ConfigHome("opencode/skills"),
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("opencode/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Roo,
         display_name: "Roo Code",
         project_skills_dir: ".roo/skills",
-        global_skills_dir: GlobalTargetPath::Home(".roo/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".roo/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Antigravity,
         display_name: "Antigravity",
         project_skills_dir: ".agent/skills",
-        global_skills_dir: GlobalTargetPath::Home(".gemini/antigravity/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".gemini/config/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Openclaw,
         display_name: "OpenClaw",
         project_skills_dir: "skills",
-        global_skills_dir: GlobalTargetPath::OpenclawHome("skills"),
+        global_skills_dir: Some(GlobalTargetPath::OpenclawHome("skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Hermes,
         display_name: "Hermes Agent",
         project_skills_dir: ".hermes/skills",
-        global_skills_dir: GlobalTargetPath::HermesHome("skills"),
+        global_skills_dir: Some(GlobalTargetPath::HermesHome("skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Kiro,
         display_name: "Kiro CLI",
         project_skills_dir: ".kiro/skills",
-        global_skills_dir: GlobalTargetPath::KiroHome("skills"),
+        global_skills_dir: Some(GlobalTargetPath::KiroHome("skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Kilo,
         display_name: "Kilo Code",
         project_skills_dir: ".kilo/skills",
-        global_skills_dir: GlobalTargetPath::Home(".kilo/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".kilo/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Droid,
         display_name: "Droid",
         project_skills_dir: ".factory/skills",
-        global_skills_dir: GlobalTargetPath::Home(".factory/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".factory/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Trae,
         display_name: "Trae",
         project_skills_dir: ".trae/skills",
-        global_skills_dir: GlobalTargetPath::Home(".trae/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".trae/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Zed,
         display_name: "Zed",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::Detected,
     },
     // The targets below take their ids, names, and paths from
-    // vercel-labs/skills src/agents.ts (MIT licence) at commit
-    // 958f4b7389ba698b0a6a26a1e505ae2af82364d2.
+    // vercel-labs/skills src/agents/definitions.ts (MIT licence) at v1.10.0.
     AgentTarget {
         id: AgentTargetId::AiderDesk,
         display_name: "AiderDesk",
         project_skills_dir: ".aider-desk/skills",
-        global_skills_dir: GlobalTargetPath::Home(".aider-desk/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".aider-desk/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::AntigravityCli,
         display_name: "Antigravity CLI",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".gemini/antigravity-cli/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".gemini/config/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Astrbot,
         display_name: "AstrBot",
         project_skills_dir: "data/skills",
-        global_skills_dir: GlobalTargetPath::Home(".astrbot/data/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".astrbot/data/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Augment,
         display_name: "Augment",
         project_skills_dir: ".augment/skills",
-        global_skills_dir: GlobalTargetPath::Home(".augment/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".augment/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Bob,
         display_name: "IBM Bob",
         project_skills_dir: ".bob/skills",
-        global_skills_dir: GlobalTargetPath::Home(".bob/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".bob/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::CodeartsAgent,
         display_name: "CodeArts Agent",
         project_skills_dir: ".codeartsdoer/skills",
-        global_skills_dir: GlobalTargetPath::Home(".codeartsdoer/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".codeartsdoer/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Codebuddy,
         display_name: "CodeBuddy",
         project_skills_dir: ".codebuddy/skills",
-        global_skills_dir: GlobalTargetPath::Home(".codebuddy/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".codebuddy/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Codemaker,
         display_name: "Codemaker",
         project_skills_dir: ".codemaker/skills",
-        global_skills_dir: GlobalTargetPath::Home(".codemaker/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".codemaker/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Codestudio,
         display_name: "Code Studio",
         project_skills_dir: ".codestudio/skills",
-        global_skills_dir: GlobalTargetPath::Home(".codestudio/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".codestudio/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::CommandCode,
         display_name: "Command Code",
         project_skills_dir: ".commandcode/skills",
-        global_skills_dir: GlobalTargetPath::Home(".commandcode/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".commandcode/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Continue,
         display_name: "Continue",
         project_skills_dir: ".continue/skills",
-        global_skills_dir: GlobalTargetPath::Home(".continue/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".continue/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Cortex,
         display_name: "Cortex Code",
         project_skills_dir: ".cortex/skills",
-        global_skills_dir: GlobalTargetPath::Home(".snowflake/cortex/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".snowflake/cortex/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Crush,
         display_name: "Crush",
         project_skills_dir: ".crush/skills",
-        global_skills_dir: GlobalTargetPath::Home(".config/crush/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".config/crush/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Deepagents,
         display_name: "Deep Agents",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".deepagents/agent/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".deepagents/agent/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Devin,
         display_name: "Devin for Terminal",
         project_skills_dir: ".devin/skills",
-        global_skills_dir: GlobalTargetPath::ConfigHome("devin/skills"),
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("devin/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Dexto,
         display_name: "Dexto",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Firebender,
         display_name: "Firebender",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".firebender/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".firebender/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Forgecode,
         display_name: "ForgeCode",
         project_skills_dir: ".forge/skills",
-        global_skills_dir: GlobalTargetPath::Home(".forge/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".forge/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Fx,
         display_name: "fx",
-        project_skills_dir: ".fx/skills",
-        global_skills_dir: GlobalTargetPath::Home(".fx/skills"),
-        detection: TargetDetection::Detected,
+        project_skills_dir: ".agents/skills",
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
+        detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::InferenceSh,
         display_name: "inference.sh",
         project_skills_dir: ".inferencesh/skills",
-        global_skills_dir: GlobalTargetPath::Home(".inferencesh/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".inferencesh/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Jazz,
         display_name: "Jazz",
         project_skills_dir: ".jazz/skills",
-        global_skills_dir: GlobalTargetPath::Home(".jazz/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".jazz/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Junie,
         display_name: "Junie",
         project_skills_dir: ".junie/skills",
-        global_skills_dir: GlobalTargetPath::Home(".junie/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".junie/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::IflowCli,
         display_name: "iFlow CLI",
         project_skills_dir: ".iflow/skills",
-        global_skills_dir: GlobalTargetPath::Home(".iflow/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".iflow/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Kimchi,
         display_name: "Kimchi",
         project_skills_dir: ".kimchi/skills",
-        global_skills_dir: GlobalTargetPath::Home(".config/kimchi/harness/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".config/kimchi/harness/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::KimiCodeCli,
         display_name: "Kimi Code CLI",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Kode,
         display_name: "Kode",
         project_skills_dir: ".kode/skills",
-        global_skills_dir: GlobalTargetPath::Home(".kode/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".kode/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Lingma,
         display_name: "Lingma",
         project_skills_dir: ".lingma/skills",
-        global_skills_dir: GlobalTargetPath::Home(".lingma/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".lingma/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Loaf,
         display_name: "Loaf",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Mcpjam,
         display_name: "MCPJam",
         project_skills_dir: ".mcpjam/skills",
-        global_skills_dir: GlobalTargetPath::Home(".mcpjam/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".mcpjam/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::MinimaxCode,
         display_name: "MiniMax Code",
         project_skills_dir: ".minimax/skills",
-        global_skills_dir: GlobalTargetPath::Home(".minimax/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".minimax/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Moxby,
         display_name: "Moxby",
         project_skills_dir: ".moxby/skills",
-        global_skills_dir: GlobalTargetPath::Home(".moxby/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".moxby/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Mux,
         display_name: "Mux",
         project_skills_dir: ".mux/skills",
-        global_skills_dir: GlobalTargetPath::Home(".mux/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".mux/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Openhands,
         display_name: "OpenHands",
         project_skills_dir: ".openhands/skills",
-        global_skills_dir: GlobalTargetPath::Home(".openhands/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".openhands/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Ona,
         display_name: "Ona",
         project_skills_dir: ".ona/skills",
-        global_skills_dir: GlobalTargetPath::Home(".ona/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".ona/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Pi,
         display_name: "Pi",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::PositAssistant,
         display_name: "Posit Assistant",
         project_skills_dir: ".posit/assistant/skills",
-        global_skills_dir: GlobalTargetPath::Home(".posit/assistant/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".posit/assistant/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Qoder,
         display_name: "Qoder",
         project_skills_dir: ".qoder/skills",
-        global_skills_dir: GlobalTargetPath::Home(".qoder/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".qoder/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::QoderCn,
         display_name: "Qoder CN",
         project_skills_dir: ".qoder/skills",
-        global_skills_dir: GlobalTargetPath::Home(".qoder-cn/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".qoder-cn/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::QwenCode,
         display_name: "Qwen Code",
         project_skills_dir: ".qwen/skills",
-        global_skills_dir: GlobalTargetPath::Home(".qwen/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".qwen/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Replit,
         display_name: "Replit",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::ConfigHome("agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Reasonix,
         display_name: "Reasonix",
         project_skills_dir: ".reasonix/skills",
-        global_skills_dir: GlobalTargetPath::Home(".reasonix/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".reasonix/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Rovodev,
         display_name: "Rovo Dev",
         project_skills_dir: ".rovodev/skills",
-        global_skills_dir: GlobalTargetPath::Home(".rovodev/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".rovodev/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::SarvamCode,
         display_name: "Sarvam Code",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::TabnineCli,
         display_name: "Tabnine CLI",
         project_skills_dir: ".tabnine/agent/skills",
-        global_skills_dir: GlobalTargetPath::Home(".tabnine/agent/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".tabnine/agent/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Terramind,
         display_name: "Terramind",
         project_skills_dir: ".terramind/skills",
-        global_skills_dir: GlobalTargetPath::Home(".terramind/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".terramind/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Tinycloud,
         display_name: "Tinycloud",
         project_skills_dir: ".tinycloud/skills",
-        global_skills_dir: GlobalTargetPath::Home(".tinycloud/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".tinycloud/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::TraeCn,
         display_name: "Trae CN",
         project_skills_dir: ".trae/skills",
-        global_skills_dir: GlobalTargetPath::Home(".trae-cn/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".trae-cn/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Warp,
         display_name: "Warp",
         project_skills_dir: ".agents/skills",
-        global_skills_dir: GlobalTargetPath::Home(".agents/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".agents/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Zcode,
         display_name: "ZCode",
         project_skills_dir: ".zcode/skills",
-        global_skills_dir: GlobalTargetPath::Home(".zcode/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".zcode/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Zencoder,
         display_name: "Zencoder",
         project_skills_dir: ".zencoder/skills",
-        global_skills_dir: GlobalTargetPath::Home(".zencoder/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".zencoder/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Zenflow,
         display_name: "Zenflow",
         project_skills_dir: ".zencoder/skills",
-        global_skills_dir: GlobalTargetPath::Home(".zencoder/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".zencoder/skills")),
         detection: TargetDetection::ExplicitOnly,
     },
     AgentTarget {
         id: AgentTargetId::Neovate,
         display_name: "Neovate",
         project_skills_dir: ".neovate/skills",
-        global_skills_dir: GlobalTargetPath::Home(".neovate/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".neovate/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Pochi,
         display_name: "Pochi",
         project_skills_dir: ".pochi/skills",
-        global_skills_dir: GlobalTargetPath::Home(".pochi/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".pochi/skills")),
         detection: TargetDetection::Detected,
     },
     AgentTarget {
         id: AgentTargetId::Adal,
         display_name: "AdaL",
         project_skills_dir: ".adal/skills",
-        global_skills_dir: GlobalTargetPath::Home(".adal/skills"),
+        global_skills_dir: Some(GlobalTargetPath::Home(".adal/skills")),
         detection: TargetDetection::Detected,
+    },
+    AgentTarget {
+        id: AgentTargetId::AutohandCode,
+        display_name: "Autohand Code CLI",
+        project_skills_dir: ".autohand/skills",
+        global_skills_dir: Some(GlobalTargetPath::Home(".autohand/skills")),
+        detection: TargetDetection::Detected,
+    },
+    AgentTarget {
+        id: AgentTargetId::Eve,
+        display_name: "Eve",
+        project_skills_dir: "agent/skills",
+        global_skills_dir: None,
+        detection: TargetDetection::Detected,
+    },
+    AgentTarget {
+        id: AgentTargetId::Grok,
+        display_name: "Grok Build",
+        project_skills_dir: ".grok/skills",
+        global_skills_dir: Some(GlobalTargetPath::Home(".grok/skills")),
+        detection: TargetDetection::Detected,
+    },
+    AgentTarget {
+        id: AgentTargetId::MistralVibe,
+        display_name: "Mistral Vibe",
+        project_skills_dir: ".vibe/skills",
+        global_skills_dir: Some(GlobalTargetPath::Home(".vibe/skills")),
+        detection: TargetDetection::Detected,
+    },
+    AgentTarget {
+        id: AgentTargetId::Promptscript,
+        display_name: "PromptScript",
+        project_skills_dir: ".agents/skills",
+        global_skills_dir: None,
+        detection: TargetDetection::ExplicitOnly,
+    },
+    AgentTarget {
+        id: AgentTargetId::Universal,
+        display_name: "Universal",
+        project_skills_dir: ".agents/skills",
+        global_skills_dir: Some(GlobalTargetPath::ConfigHome("agents/skills")),
+        detection: TargetDetection::ExplicitOnly,
     },
 ];
 
 /// The `--agent` value that selects every known Agent target.
 pub const ALL_AGENT_TARGETS: &str = "all";
 
-/// Parse `--agent` values. `all` expands to every known Agent target in registry order.
+/// Parse `--agent` values. `all` or `*` expands to every known Agent target in registry order.
 pub fn parse_agent_targets(values: &[String]) -> Result<Vec<AgentTargetId>, DomainError> {
     let mut parsed = Vec::with_capacity(values.len());
     let mut expand_all = false;
     for value in values {
-        if value == ALL_AGENT_TARGETS {
+        if value == ALL_AGENT_TARGETS || value == "*" {
             expand_all = true;
             continue;
         }
@@ -754,6 +812,43 @@ pub fn parse_agent_targets(values: &[String]) -> Result<Vec<AgentTargetId>, Doma
         return Ok(AGENT_TARGETS.iter().map(|target| target.id).collect());
     }
     Ok(parsed)
+}
+
+/// Suggest the closest known Agent target id when the user types an unknown `--agent` value.
+pub fn closest_agent_target(input: &str) -> Option<&'static str> {
+    let query = input.trim().to_ascii_lowercase();
+    if query.len() < 2 {
+        return None;
+    }
+    let max_distance = if query.len() >= 6 { 3 } else { 2 };
+    let mut best: Option<(usize, &'static str)> = None;
+    for target in AGENT_TARGETS {
+        let candidate = target.id.as_str();
+        let distance = levenshtein(&query, candidate);
+        if distance <= max_distance
+            && distance * 2 <= query.len().max(candidate.len())
+            && best.is_none_or(|(best_distance, _)| distance < best_distance)
+        {
+            best = Some((distance, candidate));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -810,7 +905,7 @@ mod tests {
         id: AgentTargetId,
         display_name: String,
         project_skills_dir: String,
-        global_skills_dir: String,
+        global_skills_dir: Option<String>,
         detection: String,
     }
 
@@ -827,14 +922,14 @@ mod tests {
                 id: target.id,
                 display_name: target.display_name.to_owned(),
                 project_skills_dir: target.project_skills_dir.to_owned(),
-                global_skills_dir: match target.global_skills_dir {
+                global_skills_dir: target.global_skills_dir.map(|path| match path {
                     GlobalTargetPath::Home(path) => format!("home:{path}"),
                     GlobalTargetPath::ConfigHome(path) => format!("config:{path}"),
                     GlobalTargetPath::ClaudeHome(path) => format!("claude:{path}"),
                     GlobalTargetPath::OpenclawHome(path) => format!("openclaw:{path}"),
                     GlobalTargetPath::HermesHome(path) => format!("hermes:{path}"),
                     GlobalTargetPath::KiroHome(path) => format!("kiro:{path}"),
-                },
+                }),
                 detection: match target.detection {
                     TargetDetection::Detected => "detected".to_owned(),
                     TargetDetection::ExplicitOnly => "explicit".to_owned(),

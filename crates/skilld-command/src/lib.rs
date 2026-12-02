@@ -171,7 +171,7 @@ enum Command {
         #[arg(
             long = "agent",
             value_name = "AGENT",
-            long_help = "Select an Agent target. Repeat --agent to select several.\nValues: claude-code, cursor, windsurf, cline, codex, github-copilot,\n        gemini-cli, goose, amp, opencode, roo, antigravity, openclaw,\n        hermes, kiro, kilo, droid, trae, zed, aider-desk,\n        antigravity-cli, astrbot, augment, bob, codearts-agent,\n        codebuddy, codemaker, codestudio, command-code, continue,\n        cortex, crush, deepagents, devin, dexto, firebender, forgecode,\n        fx, inference-sh, jazz, junie, iflow-cli, kimchi, kimi-code-cli,\n        kode, lingma, loaf, mcpjam, minimax-code, moxby, mux, openhands,\n        ona, pi, posit-assistant, qoder, qoder-cn, qwen-code, replit,\n        reasonix, rovodev, sarvam-code, tabnine-cli, terramind,\n        tinycloud, trae-cn, warp, zcode, zencoder, zenflow, neovate,\n        pochi, adal.\nUse --agent all to select every Agent target.\nDefault: every Agent target skilld detects. If skilld detects none, it uses agent.targets.\nDetection skips targets that share a directory with an earlier target.\nSelect them with --agent: antigravity-cli, deepagents, dexto,\n        firebender, kimi-code-cli, loaf, pi, qoder-cn, replit,\n        sarvam-code, trae-cn, warp, zenflow."
+            long_help = "Select an Agent target. Repeat --agent to select several.\nValues: claude-code, cursor, windsurf, cline, codex, github-copilot,\n        gemini-cli, goose, amp, opencode, roo, antigravity, openclaw,\n        hermes, kiro, kilo, droid, trae, zed, aider-desk,\n        antigravity-cli, astrbot, augment, bob, codearts-agent,\n        codebuddy, codemaker, codestudio, command-code, continue,\n        cortex, crush, deepagents, devin, dexto, firebender, forgecode,\n        fx, inference-sh, jazz, junie, iflow-cli, kimchi, kimi-code-cli,\n        kode, lingma, loaf, mcpjam, minimax-code, moxby, mux, openhands,\n        ona, pi, posit-assistant, qoder, qoder-cn, qwen-code, replit,\n        reasonix, rovodev, sarvam-code, tabnine-cli, terramind,\n        tinycloud, trae-cn, warp, zcode, zencoder, zenflow, neovate,\n        pochi, adal, autohand-code, eve, grok, mistral-vibe,\n        promptscript, universal.\nUse --agent all to select every Agent target. '*' is an alias for all.\nDefault: every Agent target skilld detects. If skilld detects none, it uses agent.targets.\nDetection skips targets that share a directory with an earlier target.\nSelect them with --agent: antigravity-cli, deepagents, dexto,\n        firebender, fx, kimi-code-cli, loaf, pi, qoder-cn, replit,\n        sarvam-code, trae-cn, warp, zenflow, promptscript, universal."
         )]
         agents: Vec<String>,
         #[arg(
@@ -2856,28 +2856,18 @@ impl LocalHost {
     fn known_targets(&self, scope: InstallScope) -> Result<Vec<ResolvedTarget>, CommandError> {
         AGENT_TARGETS
             .iter()
-            .map(|target| {
+            .filter_map(|target| {
                 let root = match scope {
                     InstallScope::Project => self.project_root.join(target.project_skills_dir),
-                    InstallScope::Global => match target.global_skills_dir {
-                        GlobalTargetPath::Home(path) => self.target_roots.home.join(path),
-                        GlobalTargetPath::ConfigHome(path) => {
-                            self.target_roots.config_home.join(path)
-                        }
-                        GlobalTargetPath::ClaudeHome(path) => {
-                            self.target_roots.claude_home.join(path)
-                        }
-                        GlobalTargetPath::OpenclawHome(path) => {
-                            self.target_roots.openclaw_home.join(path)
-                        }
-                        GlobalTargetPath::HermesHome(path) => {
-                            self.target_roots.hermes_home.join(path)
-                        }
-                        GlobalTargetPath::KiroHome(path) => self.target_roots.kiro_home.join(path),
-                    },
+                    InstallScope::Global => {
+                        let global_dir = target.global_skills_dir?;
+                        global_target_root(global_dir, &self.target_roots)
+                    }
                 };
-                let root = absolute(&root)?;
-                ResolvedTarget::new(target.id, root).map_err(CommandError::store)
+                Some(
+                    absolute(&root)
+                        .and_then(|root| ResolvedTarget::new(target.id, root).map_err(CommandError::store)),
+                )
             })
             .collect()
     }
@@ -2894,7 +2884,10 @@ impl LocalHost {
                         || detects_project(target.id, &self.project_root)
                 }
                 InstallScope::Global => {
-                    global_target_root(target.global_skills_dir, &self.target_roots).exists()
+                    let Some(global_dir) = target.global_skills_dir else {
+                        return false;
+                    };
+                    global_target_root(global_dir, &self.target_roots).exists()
                         || detects_environment(target.id, &self.detection)
                         || detects_installed(target.id, &self.target_roots)
                 }
@@ -2912,21 +2905,32 @@ impl LocalHost {
         let selected = select_target_ids(&request.targets, &detected, &config.agent_targets)
             .map_err(CommandError::domain)?
             .into_targets();
+        let blanket_all = request.targets.len() == AGENT_TARGETS.len();
         let mode = request.mode.unwrap_or(config.install_mode);
         let known = self.known_targets(request.scope)?;
-        let installs = selected
-            .iter()
-            .map(|agent| {
-                known
-                    .iter()
-                    .find(|target| target.agent == *agent)
-                    .cloned()
-                    .map(|target| TargetInstall { target, mode })
-                    .ok_or_else(|| {
-                        CommandError::domain(DomainError::InvalidTarget(agent.to_string()))
-                    })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut installs = Vec::with_capacity(selected.len());
+        for agent in &selected {
+            if let Some(target) = known.iter().find(|target| target.agent == *agent) {
+                installs.push(TargetInstall {
+                    target: target.clone(),
+                    mode,
+                });
+            } else if request.scope == InstallScope::Global {
+                if blanket_all {
+                    continue;
+                }
+                return Err(CommandError::domain(
+                    DomainError::GlobalInstallUnsupported(agent.to_string()),
+                ));
+            } else {
+                return Err(CommandError::domain(DomainError::InvalidTarget(
+                    agent.to_string(),
+                )));
+            }
+        }
+        if installs.is_empty() {
+            return Err(CommandError::domain(DomainError::TargetRequired));
+        }
         Ok((installs, known))
     }
 
@@ -4896,8 +4900,31 @@ fn detects_environment(agent: AgentTargetId, environment: &DetectionEnvironment)
         | AgentTargetId::Zenflow
         | AgentTargetId::Neovate
         | AgentTargetId::Pochi
-        | AgentTargetId::Adal => false,
+        | AgentTargetId::Adal
+        | AgentTargetId::AutohandCode
+        | AgentTargetId::Eve
+        | AgentTargetId::Grok
+        | AgentTargetId::MistralVibe
+        | AgentTargetId::Promptscript
+        | AgentTargetId::Universal => false,
     }
+}
+
+fn package_json_has_dependency(root: &Path, dependency: &str) -> bool {
+    let Ok(bytes) = fs::read(root.join("package.json")) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    value
+        .get("dependencies")
+        .and_then(|deps| deps.get(dependency))
+        .is_some()
+        || value
+            .get("devDependencies")
+            .and_then(|deps| deps.get(dependency))
+            .is_some()
 }
 
 fn detects_project(agent: AgentTargetId, root: &Path) -> bool {
@@ -4937,6 +4964,8 @@ fn detects_project(agent: AgentTargetId, root: &Path) -> bool {
         AgentTargetId::Codebuddy => exists(".codebuddy"),
         AgentTargetId::Continue => exists(".continue"),
         AgentTargetId::Jazz => exists(".jazz"),
+        AgentTargetId::Eve => exists("agent") && package_json_has_dependency(root, "eve"),
+        AgentTargetId::Promptscript => exists(".promptscript") || exists("promptscript.yaml"),
         AgentTargetId::AiderDesk
         | AgentTargetId::AntigravityCli
         | AgentTargetId::Astrbot
@@ -4987,7 +5016,11 @@ fn detects_project(agent: AgentTargetId, root: &Path) -> bool {
         | AgentTargetId::Zenflow
         | AgentTargetId::Neovate
         | AgentTargetId::Pochi
-        | AgentTargetId::Adal => false,
+        | AgentTargetId::Adal
+        | AgentTargetId::AutohandCode
+        | AgentTargetId::Grok
+        | AgentTargetId::MistralVibe
+        | AgentTargetId::Universal => false,
     }
 }
 
@@ -5031,7 +5064,6 @@ fn detects_installed(agent: AgentTargetId, roots: &TargetRoots) -> bool {
         AgentTargetId::Crush => home(".config/crush"),
         AgentTargetId::Devin => roots.config_home.join("devin").exists(),
         AgentTargetId::Forgecode => home(".forge"),
-        AgentTargetId::Fx => home(".fx"),
         AgentTargetId::InferenceSh => home(".inferencesh"),
         AgentTargetId::Jazz => home(".jazz"),
         AgentTargetId::Junie => home(".junie"),
@@ -5058,17 +5090,24 @@ fn detects_installed(agent: AgentTargetId, roots: &TargetRoots) -> bool {
         AgentTargetId::Neovate => home(".neovate"),
         AgentTargetId::Pochi => home(".pochi"),
         AgentTargetId::Adal => home(".adal"),
+        AgentTargetId::AutohandCode => home(".autohand"),
+        AgentTargetId::Grok => home(".grok"),
+        AgentTargetId::MistralVibe => home(".vibe"),
         AgentTargetId::AntigravityCli
         | AgentTargetId::Deepagents
         | AgentTargetId::Dexto
+        | AgentTargetId::Eve
         | AgentTargetId::Firebender
+        | AgentTargetId::Fx
         | AgentTargetId::KimiCodeCli
         | AgentTargetId::Loaf
         | AgentTargetId::Pi
+        | AgentTargetId::Promptscript
         | AgentTargetId::QoderCn
         | AgentTargetId::Replit
         | AgentTargetId::SarvamCode
         | AgentTargetId::TraeCn
+        | AgentTargetId::Universal
         | AgentTargetId::Warp
         | AgentTargetId::Zenflow => false,
     }
