@@ -222,7 +222,6 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
     let src = make_local_skill(temp.path(), "alpha");
     let host = LocalHost::new(project.clone(), data);
 
-    // install --json
     let (code, installed, stderr) = run_json(
         &host,
         &[
@@ -238,7 +237,6 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
     assert_eq!(installed["command"], "install");
     assert_eq!(installed["data"]["installed"][0]["name"], "alpha");
 
-    // list --json reports status=tracked, targets, and lockFiles
     let (code, listed, _) = run_json(&host, &["skilld", "list", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(listed["data"]["skills"][0]["name"], "alpha");
@@ -251,18 +249,15 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
             .ends_with("skilld-lock.yaml")
     );
 
-    // filter list by --agent
     let (code, filtered, _) = run_json(&host, &["skilld", "list", "--agent", "cursor", "--json"]);
     assert_eq!(code, 0);
     assert!(filtered["data"]["skills"].as_array().unwrap().is_empty());
 
-    // verify --json
     let (code, verified, _) = run_json(&host, &["skilld", "verify", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(verified["data"]["skills"][0]["name"], "alpha");
     assert_eq!(verified["data"]["skills"][0]["status"], "checked");
 
-    // install --dry-run --json and --frozen-lockfile --json pass while clean
     let (code, dry, _) = run_json(&host, &["skilld", "install", "--dry-run", "--json"]);
     assert_eq!(code, 0);
     assert_eq!(dry["data"]["dryRun"], true);
@@ -272,7 +267,42 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
     assert_eq!(code, 0);
     assert_eq!(frozen["data"]["frozenLockfile"], true);
 
-    // Mutate file on disk: list reports modified, frozen-lockfile fails with FROZEN_LOCKFILE
+    let (code, _, stderr) = run_json(
+        &host,
+        &[
+            "skilld",
+            "install",
+            "--dry-run",
+            "--rename",
+            "beta",
+            "--json",
+        ],
+    );
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--rename needs a Skill source"), "{stderr}");
+
+    // Removing the linked Agent target while canonical .skills/alpha stays intact must report missing.
+    let agent_target = project.join(".agents/skills/alpha");
+    if agent_target.is_symlink() || agent_target.is_file() {
+        fs::remove_file(&agent_target).unwrap();
+    } else {
+        fs::remove_dir_all(&agent_target).unwrap();
+    }
+    let (code, listed_missing, _) = run_json(&host, &["skilld", "list", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(listed_missing["data"]["skills"][0]["status"], "missing");
+
+    let (code, dry_missing, _) = run_json(&host, &["skilld", "install", "--dry-run", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(dry_missing["data"]["entries"][0]["status"], "missing");
+
+    let (code, _, stderr) = run_json(&host, &["skilld", "install", "--frozen-lockfile", "--json"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("FROZEN_LOCKFILE"), "{stderr}");
+
+    let (code, _, stderr) = run_json(&host, &["skilld", "install", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+
     fs::write(
         project.join(".skills/alpha/SKILL.md"),
         "---\nname: alpha\n---\nEdited.\n",
@@ -286,7 +316,6 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
     assert_eq!(code, 1);
     assert!(stderr.contains("FROZEN_LOCKFILE"), "{stderr}");
 
-    // Restore original content, then remove --json
     fs::write(
         project.join(".skills/alpha/SKILL.md"),
         "---\nname: alpha\ndescription: Fixture.\n---\n\nBody.\n",
@@ -303,9 +332,9 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
     let project = temp.path().join("project");
     let data = temp.path().join("data");
     fs::create_dir_all(&project).unwrap();
-    let host = LocalHost::new(project, data).with_remote_provider(Arc::new(MultiRepoRemote));
+    let host =
+        LocalHost::new(project.clone(), data).with_remote_provider(Arc::new(MultiRepoRemote));
 
-    // Unmatched glob fails clearly
     let (code, _, stderr) = run_json(
         &host,
         &[
@@ -322,7 +351,6 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
     assert_eq!(code, 1);
     assert!(stderr.contains("SKILL_NOT_FOUND"), "{stderr}");
 
-    // Glob --skill 'core-*' installs only matching skills without picker
     let (code, added, stderr) = run_json(
         &host,
         &[
@@ -365,7 +393,6 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
     assert_eq!(dry_source["commitSha"], "1".repeat(40));
     assert_eq!(dry_source["skillPath"], "skills/core-format");
 
-    // Install a skill from a second repo
     let (code, _, stderr) = run_json(
         &host,
         &[
@@ -379,7 +406,13 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
     );
     assert_eq!(code, 0, "{stderr}");
 
-    // update --check --source acme/skills only checks acme/skills
+    // Mutate the unrelated Skill so --source must filter before content verification.
+    fs::write(
+        project.join(".skills/extra/SKILL.md"),
+        "---\nname: extra\n---\nModified locally.\n",
+    )
+    .unwrap();
+
     let (code, check, stderr) = run_json(
         &host,
         &[
@@ -391,7 +424,7 @@ fn add_supports_glob_skill_selectors_and_update_filters_by_source() {
             "--json",
         ],
     );
-    assert_eq!(code, 1, "{stderr}"); // exit 1 means updates available
+    assert_eq!(code, 1, "{stderr}");
     let checked_names: Vec<&str> = check["data"]["items"]
         .as_array()
         .unwrap()

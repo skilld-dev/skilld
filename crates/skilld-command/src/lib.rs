@@ -2734,6 +2734,16 @@ fn install_with_command<H: Host>(
     command: &'static str,
 ) -> Result<CommandOutput, CommandError> {
     let scope = options.scope;
+    if source.is_none() && options.rename.is_some() {
+        return Err(CommandError::input(
+            "--rename needs a Skill source. A restore keeps the names the lockfile records.",
+        ));
+    }
+    if source.is_none() && !options.allowed_behaviors.is_empty() {
+        return Err(CommandError::input(
+            "--allow needs a Skill source. A restore installs the commits the lockfile names.",
+        ));
+    }
     if source.is_some() && (dry_run || frozen_lockfile) {
         return Err(CommandError::input(
             "--dry-run and --frozen-lockfile apply to lockfile restore. Omit SOURCE to restore .skills/skilld-lock.yaml.",
@@ -4144,7 +4154,13 @@ impl Host for LocalHost {
                 {
                     continue;
                 }
-                let status = if !view.canonical_path.exists() {
+                let missing_target = view.skill.targets.iter().any(|target| {
+                    known
+                        .iter()
+                        .find(|resolved| resolved.agent == target.agent)
+                        .is_some_and(|resolved| !resolved.root.join(&view.name).exists())
+                });
+                let status = if !view.canonical_path.exists() || missing_target {
                     "missing"
                 } else {
                     match store.verify_content(&skill_name, &known) {
@@ -4223,7 +4239,13 @@ impl Host for LocalHost {
             let view = store
                 .view(&skill_name, &known)
                 .map_err(CommandError::store)?;
-            let status = if !view.canonical_path.exists() {
+            let missing_target = view.skill.targets.iter().any(|target| {
+                known
+                    .iter()
+                    .find(|resolved| resolved.agent == target.agent)
+                    .is_some_and(|resolved| !resolved.root.join(&view.name).exists())
+            });
+            let status = if !view.canonical_path.exists() || missing_target {
                 "missing"
             } else {
                 match store.verify_content(&skill_name, &known) {
@@ -4591,14 +4613,17 @@ impl Host for LocalHost {
         for name in names {
             let skill_name =
                 skilld_core::SkillName::parse(name.clone()).map_err(CommandError::domain)?;
+            if let Some(filter) = source_filter {
+                let preview = store
+                    .view(&skill_name, &known)
+                    .map_err(CommandError::store)?;
+                if !source_matches_filter(&preview.skill.source, filter) {
+                    continue;
+                }
+            }
             let view = store
                 .verify_content(&skill_name, &known)
                 .map_err(CommandError::store)?;
-            if let Some(filter) = source_filter
-                && !source_matches_filter(&view.skill.source, filter)
-            {
-                continue;
-            }
             let LockedSource::Remote { source, .. } = &view.skill.source else {
                 continue;
             };
@@ -4816,14 +4841,17 @@ impl Host for LocalHost {
         let mut pending = Vec::new();
         for name in names {
             let skill_name = skilld_core::SkillName::parse(name).map_err(CommandError::domain)?;
+            if let Some(filter) = source_filter {
+                let preview = store
+                    .view(&skill_name, &known)
+                    .map_err(CommandError::store)?;
+                if !source_matches_filter(&preview.skill.source, filter) {
+                    continue;
+                }
+            }
             let view = store
                 .verify_content(&skill_name, &known)
                 .map_err(CommandError::store)?;
-            if let Some(filter) = source_filter
-                && !source_matches_filter(&view.skill.source, filter)
-            {
-                continue;
-            }
             let (source, locked_commit_sha) = match &view.skill.source {
                 LockedSource::Local { .. } => {
                     items.push(UpdatePlanItem::new(
@@ -5666,7 +5694,7 @@ fn materialize_remote(prepared: &PreparedRemoteSkill) -> Result<StagedRemote, Co
     materialize_remote_as(prepared, None).map(|(staged, _)| staged)
 }
 
-fn materialize_remote_as(
+pub(crate) fn materialize_remote_as(
     prepared: &PreparedRemoteSkill,
     rename: Option<&skilld_core::SkillName>,
 ) -> Result<(StagedRemote, Option<String>), CommandError> {
@@ -5796,7 +5824,7 @@ fn copy_dir_for_rename(
     Ok(())
 }
 
-fn rehash_source_status(
+pub(crate) fn rehash_source_status(
     status: skilld_core::SourceStatus,
     store: &LocalStore,
     staged_dir: &Path,
@@ -5835,16 +5863,18 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
         None => ("", content),
     };
     let eol = if rest.contains("\r\n") { "\r\n" } else { "\n" };
-    let Some(after_open) = rest
-        .strip_prefix("---\r\n")
-        .or_else(|| rest.strip_prefix("---\n"))
-    else {
+    let Some(first_newline) = rest.find('\n') else {
         return content.to_owned();
     };
+    let open_line = &rest[..first_newline];
+    if open_line.trim_end_matches(['\r', ' ', '\t']) != "---" {
+        return content.to_owned();
+    }
+    let after_open = &rest[first_newline + 1..];
     let mut offset = 0;
     let mut closing = None;
     for segment in after_open.split_inclusive('\n') {
-        let trimmed = segment.trim_end_matches(['\r', '\n']);
+        let trimmed = segment.trim_end_matches(['\r', '\n', ' ', '\t']);
         if trimmed == "---" || trimmed == "..." {
             closing = Some((offset, offset + segment.len()));
             break;
@@ -5861,13 +5891,24 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
     out.push_str("---");
     out.push_str(eol);
     let mut replaced = false;
+    let mut skipping_multiline_name = false;
     for line in frontmatter.split_inclusive('\n') {
+        if skipping_multiline_name {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                continue;
+            }
+            skipping_multiline_name = false;
+        }
         let stripped = line.trim_end_matches(['\r', '\n']);
-        if !replaced && stripped.starts_with("name:") {
+        let is_name_key = stripped == "name:"
+            || stripped.starts_with("name: ")
+            || stripped.starts_with("name:\t");
+        if !replaced && is_name_key {
             out.push_str("name: ");
             out.push_str(new_name);
             out.push_str(if line.ends_with("\r\n") { "\r\n" } else { "\n" });
             replaced = true;
+            skipping_multiline_name = true;
         } else {
             out.push_str(line);
         }
@@ -6146,7 +6187,6 @@ fn detects_project(agent: AgentTargetId, root: &Path) -> bool {
         AgentTargetId::Continue => exists(".continue"),
         AgentTargetId::Jazz => exists(".jazz"),
         AgentTargetId::Eve => exists("agent") && package_json_has_dependency(root, "eve"),
-        AgentTargetId::Promptscript => exists(".promptscript") || exists("promptscript.yaml"),
         AgentTargetId::AiderDesk
         | AgentTargetId::AntigravityCli
         | AgentTargetId::Astrbot
@@ -6180,6 +6220,7 @@ fn detects_project(agent: AgentTargetId, root: &Path) -> bool {
         | AgentTargetId::Ona
         | AgentTargetId::Pi
         | AgentTargetId::PositAssistant
+        | AgentTargetId::Promptscript
         | AgentTargetId::Qoder
         | AgentTargetId::QoderCn
         | AgentTargetId::QwenCode

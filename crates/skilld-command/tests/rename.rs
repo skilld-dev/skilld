@@ -188,7 +188,6 @@ fn local_install_with_rename_rewrites_frontmatter_and_restores_cleanly() {
     let view = host.view("custom-skill", InstallScope::Project).unwrap();
     assert_eq!(view.skill.source_name.as_deref(), Some("original"));
 
-    // Delete installed target and restore from lockfile: rename must be preserved.
     fs::remove_dir_all(project.join(".agents/skills/custom-skill")).unwrap();
     let restored = host
         .install_request(InstallRequest {
@@ -233,10 +232,8 @@ fn remote_rename_verifies_and_updates_without_losing_custom_name() {
     assert_eq!(installed[0].name, "aliased-skill");
     assert_eq!(installed[0].renamed_from.as_deref(), Some("original"));
 
-    // Verify succeeds against the rehashed installed digest.
     host.verify(Some("aliased-skill")).unwrap();
 
-    // Advance upstream revision and run update.
     remote.revision.store(2, Ordering::SeqCst);
     host.update(Some("aliased-skill"), InstallScope::Project, &[])
         .unwrap();
@@ -247,6 +244,16 @@ fn remote_rename_verifies_and_updates_without_losing_custom_name() {
     assert!(updated.contains("Version 2."));
     let view = host.view("aliased-skill", InstallScope::Project).unwrap();
     assert_eq!(view.skill.source_name.as_deref(), Some("original"));
+}
+
+#[test]
+fn frontmatter_rewrite_handles_trailing_spaces_and_multiline_name_scalars() {
+    let doc = "---   \nname: >\n  old-skill\ndescription: Keep me.\n---\nBody.\n";
+    let rewritten = skilld_command::rewrite_skill_frontmatter_name(doc, "new-skill");
+    assert_eq!(
+        rewritten,
+        "---\nname: new-skill\ndescription: Keep me.\n---\nBody.\n"
+    );
 }
 
 #[test]

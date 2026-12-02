@@ -390,6 +390,63 @@ fn migration_pins_recorded_commit_from_v2_project_lock() {
 }
 
 #[test]
+fn migration_supports_renamed_v2_project_lock_entry() {
+    let root = tempfile::tempdir().unwrap();
+    let project = root.path().join("app");
+    let skill_dir = project.join(".agents/skills/custom-example");
+    fs::create_dir_all(&skill_dir).unwrap();
+    let renamed_text = skilld_command::rewrite_skill_frontmatter_name(TEXT, "custom-example");
+    fs::write(skill_dir.join("SKILL.md"), &renamed_text).unwrap();
+    let commit = "1".repeat(40);
+    fs::write(
+        project.join("skills-lock.json"),
+        json!({
+            "version": 2,
+            "skills": {
+                "custom-example": {
+                    "source": "owner/repository",
+                    "sourceType": "github",
+                    "ref": "main",
+                    "commit": commit,
+                    "skillName": "example",
+                    "computedHash": "a".repeat(64)
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let host = LocalHost::new(project.clone(), root.path().join(".skilld"))
+        .with_remote_provider(Arc::new(Remote { text: TEXT.into() }));
+    let mut options = DoctorOptions::for_root(&project);
+    options.check_sources = true;
+    let report = host.doctor_scan(&options).unwrap();
+    assert_eq!(
+        report.skills[0]
+            .source_match
+            .as_ref()
+            .map(|m| m.result.as_str()),
+        Some("Exact directory match.")
+    );
+    let plan = host.doctor_plan(&report, 0, DoctorAction::Migrate).unwrap();
+    assert!(!plan.preview.changes_content);
+    plan.apply().unwrap();
+    let view = host
+        .view("custom-example", skilld_core::InstallScope::Project)
+        .unwrap();
+    assert_eq!(view.skill.source_name.as_deref(), Some("example"));
+    assert!(
+        fs::read_to_string(project.join(".agents/skills/custom-example/SKILL.md"))
+            .unwrap()
+            .contains("name: custom-example")
+    );
+    let remaining: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(project.join("skills-lock.json")).unwrap())
+            .unwrap();
+    assert!(remaining["skills"].get("custom-example").is_none());
+}
+
+#[test]
 fn unscanned_subagent_targets_block_foreign_lock_removal() {
     let (root, host) = fixture();
     let mut value = lock(root.path());
