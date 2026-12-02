@@ -3,18 +3,17 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use sha2::{Digest, Sha256};
 use skilld_command::{
-    Host, LocalHost, PreparedRemoteSkill, RemoteComparisonOutcome, RemoteComparisonRelation,
-    RemoteLatestCommit, RemoteProvider, RemoteSourceState, RemoteUpdateComparison,
-    RemoteUpdateResult, rewrite_skill_frontmatter_name, run_with_output, OutputContext,
-    CommandPlatform,
+    CommandPlatform, Host, LocalHost, OutputContext, PreparedRemoteSkill, RemoteComparisonOutcome,
+    RemoteComparisonRelation, RemoteLatestCommit, RemoteProvider, RemoteSourceState,
+    RemoteUpdateComparison, RemoteUpdateResult, rewrite_skill_frontmatter_name, run_with_output,
 };
 use skilld_core::{
     AgentTargetId, CommitSha, InstallOperation, InstallRequest, InstallScope, InstallSource,
     LockedSource, PreparedFile, RemoteError, RemoteSelector, SearchResponse, SkillName,
     SourceStatus,
 };
-use sha2::{Digest, Sha256};
 
 fn local_skill(root: &Path, name: &str) -> std::path::PathBuf {
     let dir = root.join("src").join(name);
@@ -48,9 +47,7 @@ impl RenameRemote {
     }
 
     fn prepare_rev(&self, selector: &RemoteSelector, rev: usize) -> PreparedRemoteSkill {
-        let body = format!(
-            "---\nname: original\ndescription: Rev {rev}.\n---\n\nVersion {rev}.\n"
-        );
+        let body = format!("---\nname: original\ndescription: Rev {rev}.\n---\n\nVersion {rev}.\n");
         let file = PreparedFile {
             path: "SKILL.md".into(),
             mode: 0o644,
@@ -271,5 +268,9 @@ fn restore_rejects_rename_flag() {
         &mut err,
     );
     assert_eq!(result.exit_code, 2);
-    assert!(String::from_utf8(err).unwrap().contains("--rename needs a Skill source"));
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("--rename needs a Skill source")
+    );
 }

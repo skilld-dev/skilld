@@ -146,7 +146,7 @@ fn every_runtime_signal_selects_the_matching_agent_target() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
-                rename: None,
+            rename: None,
         })
         .unwrap();
 
@@ -229,7 +229,7 @@ fn a_first_party_skills_directory_alone_does_not_select_openclaw() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
-                rename: None,
+            rename: None,
         })
         .unwrap();
 
@@ -274,7 +274,7 @@ fn overridden_agent_homes_receive_global_installs_and_detection() {
             targets: vec![],
             mode: None,
             allowed_behaviors: Vec::new(),
-                rename: None,
+            rename: None,
         })
         .unwrap();
 
@@ -317,7 +317,7 @@ fn an_existing_global_target_directory_is_detected() {
         targets: vec![],
         mode: None,
         allowed_behaviors: Vec::new(),
-                rename: None,
+        rename: None,
     })
     .unwrap();
 
@@ -354,7 +354,7 @@ fn a_global_symlink_install_resolves_from_the_agent_skills_directory() {
         targets: vec![AgentTargetId::ClaudeCode],
         mode: Some(InstallMode::Symlink),
         allowed_behaviors: Vec::new(),
-                rename: None,
+        rename: None,
     })
     .unwrap();
 
@@ -390,7 +390,7 @@ fn install_detected(host: &LocalHost, root: &Path, scope: InstallScope) -> Vec<A
         targets: vec![],
         mode: None,
         allowed_behaviors: Vec::new(),
-                rename: None,
+        rename: None,
     })
     .unwrap();
     host.view("example", scope)
@@ -606,7 +606,7 @@ fn antigravity_global_installs_write_to_gemini_config_skills() {
             targets: vec![agent],
             mode: None,
             allowed_behaviors: Vec::new(),
-                rename: None,
+            rename: None,
         })
         .unwrap();
 
@@ -634,7 +634,7 @@ fn project_only_targets_reject_explicit_global_installs_and_skip_blanket_all() {
             targets: vec![AgentTargetId::Eve],
             mode: None,
             allowed_behaviors: Vec::new(),
-                rename: None,
+            rename: None,
         })
         .unwrap_err();
     assert_eq!(err.code, "GLOBAL_INSTALL_UNSUPPORTED");
@@ -646,7 +646,7 @@ fn project_only_targets_reject_explicit_global_installs_and_skip_blanket_all() {
         targets: all_targets,
         mode: None,
         allowed_behaviors: Vec::new(),
-                rename: None,
+        rename: None,
     })
     .unwrap();
     assert!(home.join(".claude/skills/example/SKILL.md").exists());

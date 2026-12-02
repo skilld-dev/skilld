@@ -233,7 +233,10 @@ impl fmt::Display for DomainError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::GlobalInstallUnsupported(target) => {
-                write!(formatter, "Agent target does not support global installs: {target}")
+                write!(
+                    formatter,
+                    "Agent target does not support global installs: {target}"
+                )
             }
             Self::InvalidInstallMode(mode) => write!(formatter, "invalid install mode: {mode}"),
             Self::InvalidSkillName(name) => write!(formatter, "invalid Skill name: {name}"),

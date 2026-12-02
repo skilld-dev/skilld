@@ -376,7 +376,9 @@ fn migration_pins_recorded_commit_from_v2_project_lock() {
     .unwrap();
     let host = LocalHost::new(project.clone(), root.path().join(".skilld"))
         .with_remote_provider(Arc::new(Remote { text: TEXT.into() }));
-    let report = host.doctor_scan(&DoctorOptions::for_root(&project)).unwrap();
+    let report = host
+        .doctor_scan(&DoctorOptions::for_root(&project))
+        .unwrap();
     let plan = host.doctor_plan(&report, 0, DoctorAction::Migrate).unwrap();
     assert!(
         plan.preview
