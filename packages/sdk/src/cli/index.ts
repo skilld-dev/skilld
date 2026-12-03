@@ -106,18 +106,35 @@ export const defaultCliRunner: CliRunner = (
     child.stdout?.on('data', (chunk: Buffer) => stdoutChunks.push(chunk))
     child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk))
 
+    let settled = false
+    const settleReject = (reason: unknown) => {
+      if (settled)
+        return
+      settled = true
+      options.signal?.removeEventListener('abort', onAbort)
+      reject(reason)
+    }
+    const settleResolve = (output: CliProcessOutput) => {
+      if (settled)
+        return
+      settled = true
+      options.signal?.removeEventListener('abort', onAbort)
+      resolve(output)
+    }
+
     const onAbort = () => {
       child.kill('SIGTERM')
+      settleReject(options.signal?.reason ?? new Error('Operation aborted'))
     }
     options.signal?.addEventListener('abort', onAbort, { once: true })
 
-    child.on('error', (error) => {
-      options.signal?.removeEventListener('abort', onAbort)
-      reject(error)
-    })
+    child.on('error', error => settleReject(error))
     child.on('close', (code) => {
-      options.signal?.removeEventListener('abort', onAbort)
-      resolve({
+      if (options.signal?.aborted) {
+        settleReject(options.signal.reason ?? new Error('Operation aborted'))
+        return
+      }
+      settleResolve({
         exitCode: code ?? 1,
         stdout: Buffer.concat(stdoutChunks).toString('utf8'),
         stderr: Buffer.concat(stderrChunks).toString('utf8'),
@@ -225,13 +242,23 @@ async function execJson<T>(request: ExecJsonRequest<T>): Promise<CliResult<T>> {
   return parseEnvelope(command, outcome.output, schema, acceptNonZero)
 }
 
+function isTwoSegmentRepo(value: string): boolean {
+  const withoutRef = value.split('#')[0] ?? ''
+  const parts = withoutRef.split('/')
+  return parts.length === 2 && Boolean(parts[0]) && Boolean(parts[1])
+}
+
 function isMultiSkillRef(source: string): boolean {
   const trimmed = source.trim()
   if (trimmed.startsWith('@'))
     return true
+  if (trimmed.startsWith('gh:'))
+    return isTwoSegmentRepo(trimmed.slice('gh:'.length))
+  if (trimmed.startsWith('github:'))
+    return isTwoSegmentRepo(trimmed.slice('github:'.length))
   if (trimmed.startsWith('.') || trimmed.startsWith('/') || trimmed.startsWith('~') || trimmed.includes(':'))
     return false
-  return trimmed.split('#')[0]?.split('/').length === 2
+  return isTwoSegmentRepo(trimmed)
 }
 
 export interface SkilldCli {

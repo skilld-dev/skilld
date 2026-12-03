@@ -42,7 +42,7 @@ pub struct DoctorPlan {
     record: Option<ForeignRecord>,
     store: LocalStore,
     targets: Vec<TargetInstall>,
-    prepared: Option<(PreparedRemoteSkill, crate::StagedRemote)>,
+    prepared: Option<(PreparedRemoteSkill, crate::StagedRemote, Option<String>)>,
     allowed_behaviors: Vec<String>,
 }
 
@@ -187,12 +187,25 @@ impl LocalHost {
                     }
                     _ => continue,
                 };
+                let recorded_skill_name = match &skill.owner {
+                    DoctorOwner::SkillsSh { record } => record.skill_name.clone(),
+                    _ => None,
+                };
                 let result = selector.and_then(|selector| {
                     let prepared = self
                         .remote_provider()?
                         .prepare(&selector, false)
                         .map_err(CommandError::remote)?;
-                    let staged = crate::materialize_remote(&prepared)?;
+                    let upstream_name = prepared.skill_name().map_err(CommandError::remote)?;
+                    let rename_target = if upstream_name.as_str() != skill.name
+                        && recorded_skill_name.as_deref() == Some(upstream_name.as_str())
+                    {
+                        Some(SkillName::parse(skill.name.clone()).map_err(CommandError::domain)?)
+                    } else {
+                        None
+                    };
+                    let (staged, _) =
+                        crate::materialize_remote_as(&prepared, rename_target.as_ref())?;
                     let current = fingerprint(staged.path())?;
                     Ok((prepared, current))
                 });
@@ -427,21 +440,26 @@ impl LocalHost {
                 ));
             }
             let selector = source_selector(record)?;
-            let prepared = self
+            let mut prepared = self
                 .remote_provider()?
                 .prepare(&selector, false)
                 .map_err(CommandError::remote)?;
-            if prepared
-                .skill_name()
-                .map_err(CommandError::remote)?
-                .as_str()
-                != selected.name
-            {
+            let upstream_name = prepared.skill_name().map_err(CommandError::remote)?;
+            let rename_target = if upstream_name.as_str() == selected.name {
+                None
+            } else if record.skill_name.as_deref() == Some(upstream_name.as_str()) {
+                Some(SkillName::parse(selected.name.clone()).map_err(CommandError::domain)?)
+            } else {
                 return Err(failure(
                     "The source uses another Skill name. Migration cannot rename Agent targets.",
                 ));
+            };
+            let (staged, source_name) =
+                crate::materialize_remote_as(&prepared, rename_target.as_ref())?;
+            if source_name.is_some() {
+                prepared.source_status =
+                    crate::rehash_source_status(prepared.source_status, &store, staged.path())?;
             }
-            let staged = crate::materialize_remote(&prepared)?;
             let current = fingerprint(staged.path())?;
             preview.changes_content = selected_hash.git_tree != current.git_tree;
             // Project computedHash uses locale-specific JS ordering. Exact remote bytes
@@ -464,7 +482,7 @@ impl LocalHost {
                 preview.source = Some(source.clone());
                 preview.commit = Some(commit_sha.clone());
             }
-            Some((prepared, staged))
+            Some((prepared, staged, source_name))
         } else {
             None
         };
@@ -497,7 +515,7 @@ impl DoctorPlan {
                 Err(e) => return Err(CommandError::filesystem(e.to_string())),
             }
         }
-        if let Some((prepared, _)) = &self.prepared {
+        if let Some((prepared, _, _)) = &self.prepared {
             crate::gate_new_behaviors(
                 |_| Ok(crate::BehaviorDecision::Unavailable),
                 &self.preview.name,
@@ -590,11 +608,12 @@ impl DoctorPlan {
                 })?;
                 moved.push((original, saved));
             }
-            if let Some((prepared, staged)) = &self.prepared {
-                let outcome = self.store.install_from_with_status(
+            if let Some((prepared, staged, source_name)) = &self.prepared {
+                let outcome = self.store.install_from_with_status_renamed(
                     staged.path(),
                     prepared.locked_source.clone(),
                     prepared.source_status.clone(),
+                    source_name.clone(),
                     &self.targets,
                     &known,
                 );
