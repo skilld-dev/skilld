@@ -14,13 +14,10 @@ If the user asks to fork a Skill, copy its source before installing the local co
 
 ## Use Agent output
 
-Use `--json` with `search`, `run`, and `update --check`.
+Use `--json` with `agents`, `doctor`, `sync`, `search`, `run`, `install`, `add`, `list`, `remove`, `verify`, and `update --check`.
 Use `--json` with `view` of a registry ref, and with every registry and account command below.
-Their `data` is the skilld.dev answer. A command whose answer has no body returns `data: null`.
-Use `--json` with `sync` and `sync --check` for declared Skills.
-Use `doctor --json` for read-only Skill discovery and cleanup findings.
-The remaining commands do not support JSON output.
-Use `--plain` when another command needs stable text.
+Their `data` is the structured command result or skilld.dev answer. A command whose API answer has no body returns `data: null`.
+Other commands answer in text. Use `--plain` when another command needs stable text.
 
 Check the exit code before reading stdout.
 Read JSON success data only when `_tag` is `Success`.
@@ -32,8 +29,8 @@ Exit code `75` means a temporary failure, such as a network fault or a busy serv
 Exit code `1` means the same command gives the same result.
 If `skilld run` names files it loaded without, tell the user when the instructions need one.
 
-An update check can exit with code 1 and return valid JSON.
-Read its update relations before treating that exit as a failure.
+`update --check --json`, `sync --check --json`, `doctor --json`, and partial `add --json` can exit with code `1` and still return valid JSON.
+Read their structured `data` before treating that exit as a failure.
 Never parse formatted terminal output.
 
 ## Sync declared Skills
@@ -240,20 +237,24 @@ Otherwise, ask before installing.
 Install the selector returned by search into the detected Agent target:
 
 ```sh
-skilld install <selector>
+skilld install <selector> --json
+skilld install <selector> --rename <name> --json
 ```
 
 The default scope is the current project.
 Project installs update `.skills/skilld-lock.yaml` and selected Agent targets.
+Use `--rename <name>` to install one Skill under a custom local name; skilld rewrites its `SKILL.md` frontmatter `name` and records `sourceName` in the lockfile so restore, verify, and update keep the custom name.
 
 Install into global Agent targets:
 
 ```sh
-skilld install <selector> --global
+skilld install <selector> --global --json
 ```
 
+Run `skilld agents --detected --json` (or `skilld agents --json` for all 79 targets) to inspect available Agent targets.
 Use `--agent <agent>` when the user names an Agent target.
-Repeat `--agent` when the user names several Agent targets.
+Repeat `--agent` when the user names several Agent targets, or pass `--agent all` (`*` is an alias).
+Project-only targets reject explicit `--global` installs with `GLOBAL_INSTALL_UNSUPPORTED` and are skipped under `--agent all`.
 Do not guess a target when detection and `agent.targets` are empty.
 
 Use `--mode copy` or `--mode symlink` only when the user chooses a mode.
@@ -262,7 +263,7 @@ Otherwise, use the configured `install.mode`.
 An install stops with `BEHAVIOR_CONFIRMATION_REQUIRED` when the Skill has an `ask` behavior.
 skilld wrote nothing. Show the user every behavior in the message.
 If the user approves, run the same command again with the `--allow` ids the message names.
-`skilld add` installs the other Skills and lists each held Skill at the end.
+`skilld add` installs the other Skills and lists each held Skill in `data.failed`.
 
 Install this skilld-maintained Skill globally:
 
@@ -270,18 +271,19 @@ Install this skilld-maintained Skill globally:
 skilld install skilld --global
 ```
 
-Install every Skill a Repository, curator, or collection names:
+Install Skills a Repository, curator, or collection names:
 
 ```sh
-skilld add OWNER/REPOSITORY --all
-skilld add @LOGIN/SLUG --all --global
+skilld add OWNER/REPOSITORY --all --json
+skilld add OWNER/REPOSITORY --skill 'core-*' --json
+skilld add @LOGIN/SLUG --all --global --json
 ```
 
-`skilld add` accepts `--global`, `--agent`, and `--mode` like `skilld install`.
-It prints one `Installed Skill` line per Skill.
-If several Skills are listed, an Agent run requires `--all`.
-A normal terminal asks which Skills to install. `--plain` also requires `--all` for several Skills.
-One listed Skill installs without a picker. `add` does not support JSON output.
+`skilld add` accepts `--global`, `--agent`, `--mode`, `--rename` (when one Skill matches), `--skill <pattern>` (glob matching), and `--json`.
+If several Skills are listed, an Agent run requires `--all` or `--skill <pattern>`.
+A normal terminal asks which Skills to install. `--plain` also requires `--all` or `--skill <pattern>` for several Skills.
+One listed Skill installs without a picker.
+When `add --json` partially fails or hits `RATE_LIMITED`, it exits with code `1` and lists both `data.installed` and `data.failed`.
 Run `skilld run` with the same ref first, then confirm the list with the user before using `--all`.
 `skilld add` with one Skill selector installs that Skill like `skilld install`.
 Listing never requests registry indexing.
@@ -340,16 +342,26 @@ Do not publish or push the local copy unless the user asks.
 
 ## Restore locked Skills
 
+Preview or verify the lockfile without writing files:
+
+```sh
+skilld install --dry-run --json
+skilld install --frozen-lockfile --json
+```
+
+`--dry-run` lists each locked Skill as `current`, `modified`, or `missing`.
+`--frozen-lockfile` fails with `FROZEN_LOCKFILE` if any locked Skill or Agent target differs from disk.
+
 Restore the current project from its lockfile:
 
 ```sh
-skilld install
+skilld install --json
 ```
 
 Restore global Skills from the global scope:
 
 ```sh
-skilld install --global
+skilld install --global --json
 ```
 
 A verified remote Skill restores its exact locked commit through artifact delivery.
@@ -362,13 +374,15 @@ Preserve the files and report the exact failure first.
 ## Inspect installed Skills
 
 ```sh
-skilld list
-skilld list --global
+skilld list --json
+skilld list --global --json
+skilld list --all --agent codex --json
+skilld agents --detected --json
 skilld view <skill>
 skilld view <skill> --global
 ```
 
-Use `list` to find installed names in one scope.
+Use `list --json` to read installed names, status (`tracked`, `modified`, `missing`), targets, `renamedFrom`, and lockfile paths.
 Use `view` to inspect a Skill before any mutation.
 Read its path, source, source status, and Agent targets.
 
@@ -376,11 +390,14 @@ Read its path, source, source status, and Agent targets.
 
 ```sh
 skilld update --check --json
+skilld update --check --source OWNER/REPOSITORY --json
 skilld update <skill>
+skilld update --source OWNER/REPOSITORY
 skilld update <skill> --global
 ```
 
 Use `update --check --json` to inspect update relations without changing files.
+Add `--source OWNER/REPOSITORY` to check or update only Skills from one Repository.
 Read each `data.items[].relation._tag` before changing files.
 Use `update <skill>` only when the relation is `available`.
 Treat `current`, `pinned`, and `notTracked` as no action.
@@ -399,7 +416,8 @@ Leave `--interactive` to a human terminal session.
 ## Verify source integrity
 
 ```sh
-skilld verify <skill>
+skilld verify --json
+skilld verify <skill> --json
 ```
 
 Use `verify` to check installed bytes against recorded source data.
@@ -459,7 +477,7 @@ Inspect the named Skill and its scope before removal:
 
 ```sh
 skilld view <skill> --plain
-skilld remove <skill> --plain
+skilld remove <skill> --json
 ```
 
 Add `--global` to both commands for a global Skill.

@@ -2790,16 +2790,6 @@ fn install_with_command<H: Host>(
             }
             (false, source) => InstallOperation::Install(source),
         },
-        None if options.rename.is_some() => {
-            return Err(CommandError::input(
-                "--rename needs a Skill source. A restore keeps the names the lockfile records.",
-            ));
-        }
-        None if !options.allowed_behaviors.is_empty() => {
-            return Err(CommandError::input(
-                "--allow needs a Skill source. A restore installs the commits the lockfile names.",
-            ));
-        }
         None if direct => InstallOperation::DirectRestore,
         None => InstallOperation::Restore,
     };
@@ -4154,22 +4144,7 @@ impl Host for LocalHost {
                 {
                     continue;
                 }
-                let missing_target = view.skill.targets.iter().any(|target| {
-                    known
-                        .iter()
-                        .find(|resolved| resolved.agent == target.agent)
-                        .is_some_and(|resolved| !resolved.root.join(&view.name).exists())
-                });
-                let status = if !view.canonical_path.exists() || missing_target {
-                    "missing"
-                } else {
-                    match store.verify_content(&skill_name, &known) {
-                        Ok(_) => "tracked",
-                        Err(StoreError::Conflict(_)) => "modified",
-                        Err(StoreError::NotFound(_)) => "missing",
-                        Err(error) => return Err(CommandError::store(error)),
-                    }
-                };
+                let status = skill_disk_status(&store, &skill_name, &view, &known, "tracked")?;
                 let targets = view
                     .skill
                     .targets
@@ -4239,22 +4214,7 @@ impl Host for LocalHost {
             let view = store
                 .view(&skill_name, &known)
                 .map_err(CommandError::store)?;
-            let missing_target = view.skill.targets.iter().any(|target| {
-                known
-                    .iter()
-                    .find(|resolved| resolved.agent == target.agent)
-                    .is_some_and(|resolved| !resolved.root.join(&view.name).exists())
-            });
-            let status = if !view.canonical_path.exists() || missing_target {
-                "missing"
-            } else {
-                match store.verify_content(&skill_name, &known) {
-                    Ok(_) => "current",
-                    Err(StoreError::Conflict(_)) => "modified",
-                    Err(StoreError::NotFound(_)) => "missing",
-                    Err(error) => return Err(CommandError::store(error)),
-                }
-            };
+            let status = skill_disk_status(&store, &skill_name, &view, &known, "current")?;
             if status != "current" {
                 drifted.push(format!("{} ({status})", view.name));
             }
@@ -5856,6 +5816,44 @@ pub(crate) fn rehash_source_status(
     })
 }
 
+fn path_present_on_disk(path: &Path) -> Result<bool, CommandError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(CommandError::filesystem(format!(
+            "cannot inspect {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
+fn skill_disk_status(
+    store: &LocalStore,
+    skill_name: &skilld_core::SkillName,
+    view: &SkillView,
+    known: &[ResolvedTarget],
+    ok_label: &'static str,
+) -> Result<&'static str, CommandError> {
+    match store.verify_content(skill_name, known) {
+        Ok(_) => {
+            if !path_present_on_disk(&view.canonical_path)? {
+                return Ok("missing");
+            }
+            for target in &view.skill.targets {
+                if let Some(resolved) = known.iter().find(|r| r.agent == target.agent)
+                    && !path_present_on_disk(&resolved.root.join(&view.name))?
+                {
+                    return Ok("missing");
+                }
+            }
+            Ok(ok_label)
+        }
+        Err(StoreError::Conflict(_)) => Ok("modified"),
+        Err(StoreError::NotFound(_)) => Ok("missing"),
+        Err(error) => Err(CommandError::store(error)),
+    }
+}
+
 /// Rewrite the YAML frontmatter `name` field of a SKILL.md document.
 pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
     let (bom, rest) = match content.strip_prefix('\u{feff}') {
@@ -5876,28 +5874,46 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
     for segment in after_open.split_inclusive('\n') {
         let trimmed = segment.trim_end_matches(['\r', '\n', ' ', '\t']);
         if trimmed == "---" || trimmed == "..." {
-            closing = Some((offset, offset + segment.len()));
+            let line_eol = if segment.ends_with("\r\n") {
+                "\r\n"
+            } else if segment.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            closing = Some((offset, offset + segment.len(), line_eol));
             break;
         }
         offset += segment.len();
     }
-    let Some((close_start, _)) = closing else {
+    let Some((close_start, close_end, close_eol)) = closing else {
         return content.to_owned();
     };
     let frontmatter = &after_open[..close_start];
-    let tail = &after_open[close_start..];
+    let tail = &after_open[close_end..];
     let mut out = String::with_capacity(content.len() + new_name.len() + 8);
     out.push_str(bom);
     out.push_str("---");
     out.push_str(eol);
     let mut replaced = false;
-    let mut skipping_multiline_name = false;
+    let mut in_name_continuation = false;
+    let mut skipped_continuation_line = false;
+    let mut pending_blanks: Vec<&str> = Vec::new();
     for line in frontmatter.split_inclusive('\n') {
-        if skipping_multiline_name {
+        if in_name_continuation {
             if line.starts_with(' ') || line.starts_with('\t') {
+                pending_blanks.clear();
+                skipped_continuation_line = true;
                 continue;
             }
-            skipping_multiline_name = false;
+            if line.trim().is_empty() {
+                pending_blanks.push(line);
+                continue;
+            }
+            for blank in pending_blanks.drain(..) {
+                out.push_str(blank);
+            }
+            in_name_continuation = false;
         }
         let stripped = line.trim_end_matches(['\r', '\n']);
         let is_name_key = stripped == "name:"
@@ -5908,9 +5924,14 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
             out.push_str(new_name);
             out.push_str(if line.ends_with("\r\n") { "\r\n" } else { "\n" });
             replaced = true;
-            skipping_multiline_name = true;
+            in_name_continuation = true;
         } else {
             out.push_str(line);
+        }
+    }
+    if !skipped_continuation_line {
+        for blank in pending_blanks {
+            out.push_str(blank);
         }
     }
     if !replaced {
@@ -5918,6 +5939,8 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
         out.push_str(new_name);
         out.push_str(eol);
     }
+    out.push_str("---");
+    out.push_str(close_eol);
     out.push_str(tail);
     out
 }
