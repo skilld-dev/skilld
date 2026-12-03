@@ -300,6 +300,38 @@ fn install_list_verify_dry_run_frozen_and_remove_work_in_json() {
     assert_eq!(code, 1);
     assert!(stderr.contains("FROZEN_LOCKFILE"), "{stderr}");
 
+    // Tampered canonical file combined with a deleted target must still report modified.
+    fs::write(
+        project.join(".skills/alpha/SKILL.md"),
+        "---\nname: alpha\n---\nEdited while target missing.\n",
+    )
+    .unwrap();
+    let (code, listed_mod_missing, _) = run_json(&host, &["skilld", "list", "--json"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        listed_mod_missing["data"]["skills"][0]["status"],
+        "modified"
+    );
+
+    fs::write(
+        project.join(".skills/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Fixture.\n---\n\nBody.\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(temp.path().join("nonexistent-target"), &agent_target).unwrap();
+        let (code, listed_broken, _) = run_json(&host, &["skilld", "list", "--json"]);
+        assert_eq!(code, 0);
+        assert_eq!(listed_broken["data"]["skills"][0]["status"], "modified");
+
+        let (code, dry_broken, _) = run_json(&host, &["skilld", "install", "--dry-run", "--json"]);
+        assert_eq!(code, 0);
+        assert_eq!(dry_broken["data"]["entries"][0]["status"], "modified");
+
+        fs::remove_file(&agent_target).unwrap();
+    }
+
     let (code, _, stderr) = run_json(&host, &["skilld", "install", "--json"]);
     assert_eq!(code, 0, "{stderr}");
 
