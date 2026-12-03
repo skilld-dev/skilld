@@ -5881,12 +5881,12 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
             } else {
                 ""
             };
-            closing = Some((offset, offset + segment.len(), trimmed, line_eol));
+            closing = Some((offset, offset + segment.len(), line_eol));
             break;
         }
         offset += segment.len();
     }
-    let Some((close_start, close_end, close_marker, close_eol)) = closing else {
+    let Some((close_start, close_end, close_eol)) = closing else {
         return content.to_owned();
     };
     let frontmatter = &after_open[..close_start];
@@ -5896,28 +5896,42 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
     out.push_str("---");
     out.push_str(eol);
     let mut replaced = false;
-    let mut skipping_multiline_name = false;
+    let mut in_name_continuation = false;
+    let mut skipped_continuation_line = false;
+    let mut pending_blanks: Vec<&str> = Vec::new();
     for line in frontmatter.split_inclusive('\n') {
-        if skipping_multiline_name {
-            if line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty() {
+        if in_name_continuation {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                pending_blanks.clear();
+                skipped_continuation_line = true;
                 continue;
             }
-            skipping_multiline_name = false;
+            if line.trim().is_empty() {
+                pending_blanks.push(line);
+                continue;
+            }
+            for blank in pending_blanks.drain(..) {
+                out.push_str(blank);
+            }
+            in_name_continuation = false;
         }
         let stripped = line.trim_end_matches(['\r', '\n']);
         let is_name_key = stripped == "name:"
             || stripped.starts_with("name: ")
             || stripped.starts_with("name:\t");
         if !replaced && is_name_key {
-            let raw_value = stripped["name:".len()..].trim();
             out.push_str("name: ");
             out.push_str(new_name);
             out.push_str(if line.ends_with("\r\n") { "\r\n" } else { "\n" });
             replaced = true;
-            skipping_multiline_name =
-                raw_value.is_empty() || raw_value.starts_with('|') || raw_value.starts_with('>');
+            in_name_continuation = true;
         } else {
             out.push_str(line);
+        }
+    }
+    if !skipped_continuation_line {
+        for blank in pending_blanks {
+            out.push_str(blank);
         }
     }
     if !replaced {
@@ -5925,7 +5939,7 @@ pub fn rewrite_skill_frontmatter_name(content: &str, new_name: &str) -> String {
         out.push_str(new_name);
         out.push_str(eol);
     }
-    out.push_str(close_marker);
+    out.push_str("---");
     out.push_str(close_eol);
     out.push_str(tail);
     out

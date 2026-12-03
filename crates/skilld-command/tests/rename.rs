@@ -248,19 +248,31 @@ fn remote_rename_verifies_and_updates_without_losing_custom_name() {
 
 #[test]
 fn frontmatter_rewrite_handles_trailing_spaces_and_multiline_name_scalars() {
-    let doc = "---   \nname: >\n\n  old-skill\ndescription: Keep me.\n---   \nBody.\n";
-    let rewritten = skilld_command::rewrite_skill_frontmatter_name(doc, "new-skill");
-    assert_eq!(
-        rewritten,
-        "---\nname: new-skill\ndescription: Keep me.\n---\nBody.\n"
-    );
-
+    let cases = [
+        "---   \nname: >\n\n  old-skill\ndescription: Keep me.\n---   \nBody.\n",
+        "---\nname: # comment\n  old-skill\ndescription: Keep me.\n...\nBody.\n",
+        "---\nname: \"old\n  skill\"\ndescription: Keep me.\n---\nBody.\n",
+        "---\nname: old\n  skill\ndescription: Keep me.\n---\nBody.\n",
+    ];
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path().join("new-skill");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("SKILL.md"), &rewritten).unwrap();
     let store = skilld_command::LocalStore::new(temp.path().join("store"));
-    store.source_digest(&dir).unwrap();
+    for (index, doc) in cases.iter().enumerate() {
+        let rewritten = skilld_command::rewrite_skill_frontmatter_name(doc, "new-skill");
+        assert_eq!(
+            rewritten, "---\nname: new-skill\ndescription: Keep me.\n---\nBody.\n",
+            "case {index}"
+        );
+        let dir = temp.path().join(format!("case-{index}")).join("new-skill");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), &rewritten).unwrap();
+        store.source_digest(&dir).unwrap();
+    }
+
+    let spaced = "---\nname: old-skill\n\ndescription: Keep me.\n---\nBody.\n";
+    assert_eq!(
+        skilld_command::rewrite_skill_frontmatter_name(spaced, "new-skill"),
+        "---\nname: new-skill\n\ndescription: Keep me.\n---\nBody.\n"
+    );
 }
 
 #[test]
