@@ -2,47 +2,8 @@
 
 Read `GLOSSARY.md` before changing public names, commands, errors, routes, or documentation.
 
-## Commands
-
-```sh
-pnpm install
-pnpm test:run
-pnpm lint
-pnpm typecheck
-pnpm build
-```
-
-Use focused commands during development:
-
-```sh
-pnpm test:loader
-pnpm --filter skilld-protocol test:run
-pnpm --filter skilld-harness test:run
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-```
-
-Regenerate the skilld.dev public API contract, then check every Rust type against it:
-
-```sh
-pnpm --filter skilld-sdk generate
-cargo test -p skilld-core --test api_contract
-```
-
-Score the skilld-maintained Skills against scaffolded projects:
-
-```sh
-./scripts/eval-skills.sh
-```
-
-Every case runs a real Agent session and costs money. Read `evals/README.md`
-before changing a case or a grader.
-
-Run the same cases with opencode on a flat-rate model:
-
-```sh
-pnpm eval:opencode
-```
+## Verify changes
+Use the [package scripts](package.json) and [test workflow](.github/workflows/test.yml). For a public API contract change, regenerate the SDK and run the Rust `api_contract` test. Read the [eval guide](evals/README.md) before changing cases or graders. Eval cases run real Agent sessions and cost money.
 
 ## Product boundary
 
@@ -61,19 +22,7 @@ Agents can run the same Skill files directly without the Harness.
 Direct runs remain user reviewed.
 Harness and CI runs enforce strict output checks.
 
-## Architecture
-
-- `crates/skilld-core`: shared Rust domain types and Agent target rules
-- `crates/skilld-command`: command parsing and local Skill operations
-- `crates/skilld-auth`: PKCE, callback, refresh, logout, and keychain contracts
-- `crates/skilld-native`: native operating system adapters and executable
-- `crates/skilld-wasi`: internal WASIp2 proof
-- `bin` and `loader`: minimal npm native executable selector
-- `packages/cli-*`: system specific native npm packages
-- `packages/harness`: JavaScript Harness package
-- `packages/protocol`: Artifact delivery wire contract
-- `packages/sdk`: public API contract, OpenAPI generator, and typed client
-- `skills`: visible skilld-maintained Skills
+Use the [Rust workspace](Cargo.toml) and [pnpm workspace](pnpm-workspace.yaml) for the package map.
 
 The npm package has no JavaScript CLI fallback.
 The WASIp2 package remains private until write behavior reaches native parity.
